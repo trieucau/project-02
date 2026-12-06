@@ -26,10 +26,14 @@ import type {
   ViewMode,
 } from '../types/question';
 
+export const DEFAULT_TOAST_DURATION_MS = 5000;
+const MAX_VISIBLE_TOASTS = 4;
+
 const INITIAL_TELEMETRY: EngineTelemetry = {
   totalRecords: 0,
   matchedRecords: 0,
   selectedCount: 0,
+  activeInUseSelectedCount: 0,
   indexBuildTimeMs: 0,
   lastQueryTimeMs: 0,
   estimatedMemoryMb: 0,
@@ -51,7 +55,6 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
     end: number;
   }>({ start: 0, end: 35 });
 
-  // Main Thread KHÔNG giữ Int32Array(10M) — chỉ giữ tổng matchedCount + ~35 dòng đang xem!
   const [matchedCount, setMatchedCount] = useState(0);
   const [queryRevision, setQueryRevision] = useState(0);
   const [windowStart, setWindowStart] = useState(0);
@@ -63,7 +66,8 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
   const [isBuilding, setIsBuilding] = useState(true);
   const [buildProgress, setBuildProgress] = useState(0);
   const [isQuerying, setIsQuerying] = useState(false);
-  const [toast, setToast] = useState<ToastMessage | null>(null);
+  const [hasCustomMutations, setHasCustomMutations] = useState(false);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const [, startTransition] = useTransition();
 
   const workerRef = useRef<Worker | null>(null);
@@ -79,25 +83,123 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
   sortFieldRef.current = sortField;
   sortDirectionRef.current = sortDirection;
 
-  const showToast = useCallback(
+  const showToast = useCallback((next: Omit<ToastMessage, 'id'>) => {
+    const id = `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    setToasts((prev) => [{ ...next, id }, ...prev].slice(0, MAX_VISIBLE_TOASTS));
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const buildMutationToast = useCallback(
     (
-      message: string,
-      tone: ToastMessage['tone'] = 'success',
-      canUndo = false,
-    ) => {
-      setToast({
-        id: String(Date.now()),
-        message,
-        tone,
-        canUndo,
-      });
+      action: WorkerResponse & { type: 'MUTATION_DONE' },
+    ): Omit<ToastMessage, 'id'> | null => {
+      if (action.action === 'add' && action.question) {
+        if (action.matchesActiveFilters === false) {
+          return {
+            tone: 'warning',
+            message: `Đã thêm câu hỏi ${action.question.code}, nhưng không hiển thị ở danh sách hiện tại vì đang bật bộ lọc.`,
+            actionType: 'reset_filters',
+            actionLabel: 'Bỏ bộ lọc để xem',
+          };
+        }
+        return {
+          tone: 'success',
+          message: `Đã thêm thành công câu hỏi ${action.question.code}.`,
+        };
+      }
+
+      if (action.action === 'update' && action.question) {
+        if (action.matchesActiveFilters === false) {
+          return {
+            tone: 'warning',
+            message: `Đã cập nhật câu hỏi ${action.question.code}, nhưng câu hỏi hiện bị ẩn bởi bộ lọc đang áp dụng.`,
+            actionType: 'reset_filters',
+            actionLabel: 'Bỏ bộ lọc để xem',
+          };
+        }
+        return {
+          tone: 'success',
+          message: `Đã cập nhật thành công câu hỏi ${action.question.code}.`,
+        };
+      }
+
+      if (action.action === 'clone' && action.question) {
+        if (action.matchesActiveFilters === false) {
+          return {
+            tone: 'warning',
+            message: `Đã nhân bản phiên bản v${action.question.version} (${action.question.code}) ở trạng thái Bản nháp, nhưng đang bị ẩn bởi bộ lọc.`,
+            actionType: 'reset_filters',
+            actionLabel: 'Bỏ bộ lọc để xem',
+          };
+        }
+        return {
+          tone: 'success',
+          message: `Đã tạo phiên bản v${action.question.version} (${action.question.code}) ở trạng thái Bản nháp.`,
+        };
+      }
+
+      if (action.action === 'delete' || action.action === 'bulk_delete') {
+        if (action.affectedCount > 0) {
+          const isBulk = action.action === 'bulk_delete';
+          return {
+            tone: 'warning',
+            message: isBulk
+              ? `Đã xóa hàng loạt ${action.affectedCount.toLocaleString('vi-VN')} câu hỏi khỏi danh sách.`
+              : `Đã xóa ${action.affectedCount.toLocaleString('vi-VN')} câu hỏi khỏi danh sách.`,
+            actionType: 'undo',
+            actionLabel: 'Hoàn tác',
+          };
+        }
+        return {
+          tone: 'error',
+          message: 'Không có câu hỏi hợp lệ nào được xóa.',
+        };
+      }
+
+      if (action.action === 'undo') {
+        if (action.affectedCount > 0) {
+          return {
+            tone: 'success',
+            message: `Đã khôi phục ${action.affectedCount.toLocaleString('vi-VN')} câu hỏi.`,
+          };
+        }
+        return {
+          tone: 'warning',
+          message: 'Không còn dữ liệu xóa gần đây để hoàn tác.',
+        };
+      }
+
+      if (action.action === 'bulk_status') {
+        return action.affectedCount > 0
+          ? {
+              tone: 'success',
+              message: `Đã cập nhật trạng thái cho ${action.affectedCount.toLocaleString('vi-VN')} câu hỏi.`,
+            }
+          : {
+              tone: 'warning',
+              message: 'Chưa có câu hỏi nào được chọn để cập nhật trạng thái.',
+            };
+      }
+
+      if (action.action === 'bulk_difficulty') {
+        return action.affectedCount > 0
+          ? {
+              tone: 'success',
+              message: `Đã cập nhật độ khó cho ${action.affectedCount.toLocaleString('vi-VN')} câu hỏi.`,
+            }
+          : {
+              tone: 'warning',
+              message: 'Chưa có câu hỏi nào được chọn để cập nhật độ khó.',
+            };
+      }
+
+      return null;
     },
     [],
   );
-
-  const dismissToast = useCallback(() => {
-    setToast(null);
-  }, []);
 
   const nextId = () => {
     requestIdRef.current += 1;
@@ -160,6 +262,11 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
           }
           case 'ADD_QUESTION': {
             const created = engine.addQuestion(req.input);
+            setHasCustomMutations(true);
+            const matches = engine.matchesFilters(
+              created.rowIndex,
+              req.activeFilters,
+            );
             const qRes = engine.query(
               filtersRef.current,
               sortFieldRef.current,
@@ -169,11 +276,27 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
             setQueryRevision((r) => r + 1);
             setFacetCounts(qRes.facetCounts);
             setTelemetry(qRes.telemetry);
-            showToast(`Đã thêm câu hỏi ${created.code}.`);
+            const nextToast = buildMutationToast({
+              type: 'MUTATION_DONE',
+              requestId: req.requestId,
+              action: 'add',
+              affectedCount: 1,
+              question: created,
+              matchesActiveFilters: matches,
+              telemetry: qRes.telemetry,
+            });
+            if (nextToast) {
+              showToast(nextToast);
+            }
             break;
           }
           case 'UPDATE_QUESTION': {
             const updated = engine.updateQuestion(req.rowIndex, req.input);
+            setHasCustomMutations(true);
+            const matches = engine.matchesFilters(
+              updated.rowIndex,
+              req.activeFilters,
+            );
             const qRes = engine.query(
               filtersRef.current,
               sortFieldRef.current,
@@ -183,11 +306,27 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
             setQueryRevision((r) => r + 1);
             setFacetCounts(qRes.facetCounts);
             setTelemetry(qRes.telemetry);
-            showToast(`Đã cập nhật câu hỏi ${updated.code}.`);
+            const nextToast = buildMutationToast({
+              type: 'MUTATION_DONE',
+              requestId: req.requestId,
+              action: 'update',
+              affectedCount: 1,
+              question: updated,
+              matchesActiveFilters: matches,
+              telemetry: qRes.telemetry,
+            });
+            if (nextToast) {
+              showToast(nextToast);
+            }
             break;
           }
           case 'CLONE_QUESTION': {
             const cloned = engine.cloneAsNewVersion(req.rowIndex);
+            setHasCustomMutations(true);
+            const matches = engine.matchesFilters(
+              cloned.rowIndex,
+              req.activeFilters,
+            );
             const qRes = engine.query(
               filtersRef.current,
               sortFieldRef.current,
@@ -197,14 +336,25 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
             setQueryRevision((r) => r + 1);
             setFacetCounts(qRes.facetCounts);
             setTelemetry(qRes.telemetry);
-            showToast(
-              `Đã tạo phiên bản v${cloned.version} (${cloned.code}) ở trạng thái Bản nháp.`,
-              'info',
-            );
+            const nextToast = buildMutationToast({
+              type: 'MUTATION_DONE',
+              requestId: req.requestId,
+              action: 'clone',
+              affectedCount: 1,
+              question: cloned,
+              matchesActiveFilters: matches,
+              telemetry: qRes.telemetry,
+            });
+            if (nextToast) {
+              showToast(nextToast);
+            }
             break;
           }
           case 'DELETE_ROWS': {
             const count = engine.deleteRows(req.rowIndices);
+            if (count > 0) {
+              setHasCustomMutations(true);
+            }
             const qRes = engine.query(
               filtersRef.current,
               sortFieldRef.current,
@@ -214,12 +364,15 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
             setQueryRevision((r) => r + 1);
             setFacetCounts(qRes.facetCounts);
             setTelemetry(qRes.telemetry);
-            if (count > 0) {
-              showToast(
-                `Đã xóa ${count.toLocaleString('vi-VN')} câu hỏi.`,
-                'warning',
-                true,
-              );
+            const nextToast = buildMutationToast({
+              type: 'MUTATION_DONE',
+              requestId: req.requestId,
+              action: 'delete',
+              affectedCount: count,
+              telemetry: qRes.telemetry,
+            });
+            if (nextToast) {
+              showToast(nextToast);
             }
             break;
           }
@@ -234,52 +387,66 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
             setQueryRevision((r) => r + 1);
             setFacetCounts(qRes.facetCounts);
             setTelemetry(qRes.telemetry);
-            if (count > 0) {
-              showToast(
-                `Đã khôi phục ${count.toLocaleString('vi-VN')} câu hỏi.`,
-                'info',
-              );
+            const nextToast = buildMutationToast({
+              type: 'MUTATION_DONE',
+              requestId: req.requestId,
+              action: 'undo',
+              affectedCount: count,
+              telemetry: qRes.telemetry,
+            });
+            if (nextToast) {
+              showToast(nextToast);
             }
             break;
           }
           case 'TOGGLE_SELECT': {
             engine.toggleRowSelection(req.rowIndex);
             setSelectedMap(engine.getSelectedRowSet(req.visibleIndices));
+            const tel = engine.getTelemetry(0);
             setTelemetry((prev) => ({
               ...prev,
-              selectedCount: engine.getTelemetry(prev.matchedRecords)
-                .selectedCount,
+              selectedCount: tel.selectedCount,
+              activeInUseSelectedCount: tel.activeInUseSelectedCount,
             }));
             break;
           }
           case 'SELECT_ROWS': {
             engine.selectRows(req.rowIndices, req.selected);
             setSelectedMap(engine.getSelectedRowSet(req.visibleIndices));
+            const tel = engine.getTelemetry(0);
             setTelemetry((prev) => ({
               ...prev,
-              selectedCount: engine.getTelemetry(prev.matchedRecords)
-                .selectedCount,
+              selectedCount: tel.selectedCount,
+              activeInUseSelectedCount: tel.activeInUseSelectedCount,
             }));
             break;
           }
           case 'SELECT_ALL_MATCHED': {
             engine.selectAllMatched();
             setSelectedMap(engine.getSelectedRowSet(req.visibleIndices));
+            const tel = engine.getTelemetry(0);
             setTelemetry((prev) => ({
               ...prev,
-              selectedCount: engine.getTelemetry(prev.matchedRecords)
-                .selectedCount,
+              selectedCount: tel.selectedCount,
+              activeInUseSelectedCount: tel.activeInUseSelectedCount,
             }));
             break;
           }
           case 'CLEAR_SELECTION': {
             engine.clearSelection();
             setSelectedMap({});
-            setTelemetry((prev) => ({ ...prev, selectedCount: 0 }));
+            setTelemetry((prev) => ({
+              ...prev,
+              selectedCount: 0,
+              activeInUseSelectedCount: 0,
+            }));
             break;
           }
           case 'BULK_UPDATE_STATUS': {
             const count = engine.bulkUpdateStatus(req.status);
+            if (count > 0) {
+              setHasCustomMutations(true);
+            }
             const qRes = engine.query(
               filtersRef.current,
               sortFieldRef.current,
@@ -289,13 +456,23 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
             setQueryRevision((r) => r + 1);
             setFacetCounts(qRes.facetCounts);
             setTelemetry(qRes.telemetry);
-            showToast(
-              `Đã cập nhật trạng thái cho ${count.toLocaleString('vi-VN')} câu hỏi.`,
-            );
+            const nextToast = buildMutationToast({
+              type: 'MUTATION_DONE',
+              requestId: req.requestId,
+              action: 'bulk_status',
+              affectedCount: count,
+              telemetry: qRes.telemetry,
+            });
+            if (nextToast) {
+              showToast(nextToast);
+            }
             break;
           }
           case 'BULK_UPDATE_DIFFICULTY': {
             const count = engine.bulkUpdateDifficulty(req.difficulty);
+            if (count > 0) {
+              setHasCustomMutations(true);
+            }
             const qRes = engine.query(
               filtersRef.current,
               sortFieldRef.current,
@@ -305,13 +482,23 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
             setQueryRevision((r) => r + 1);
             setFacetCounts(qRes.facetCounts);
             setTelemetry(qRes.telemetry);
-            showToast(
-              `Đã cập nhật độ khó cho ${count.toLocaleString('vi-VN')} câu hỏi.`,
-            );
+            const nextToast = buildMutationToast({
+              type: 'MUTATION_DONE',
+              requestId: req.requestId,
+              action: 'bulk_difficulty',
+              affectedCount: count,
+              telemetry: qRes.telemetry,
+            });
+            if (nextToast) {
+              showToast(nextToast);
+            }
             break;
           }
           case 'BULK_DELETE': {
             const count = engine.bulkDeleteSelected();
+            if (count > 0) {
+              setHasCustomMutations(true);
+            }
             const qRes = engine.query(
               filtersRef.current,
               sortFieldRef.current,
@@ -322,19 +509,22 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
             setFacetCounts(qRes.facetCounts);
             setTelemetry(qRes.telemetry);
             setSelectedMap({});
-            if (count > 0) {
-              showToast(
-                `Đã xóa hàng loạt ${count.toLocaleString('vi-VN')} câu hỏi.`,
-                'warning',
-                true,
-              );
+            const nextToast = buildMutationToast({
+              type: 'MUTATION_DONE',
+              requestId: req.requestId,
+              action: 'bulk_delete',
+              affectedCount: count,
+              telemetry: qRes.telemetry,
+            });
+            if (nextToast) {
+              showToast(nextToast);
             }
             break;
           }
         }
       });
     },
-    [showToast],
+    [buildMutationToast, showToast],
   );
 
   const runQuery = useCallback(
@@ -360,6 +550,7 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
   useEffect(() => {
     setIsBuilding(true);
     setBuildProgress(0);
+    setHasCustomMutations(false);
     setWindowRows([]);
     setSelectedMap({});
 
@@ -369,6 +560,16 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
         { type: 'module' },
       );
       workerRef.current = worker;
+
+      worker.onerror = () => {
+        setIsBuilding(false);
+        setIsQuerying(false);
+        showToast({
+          tone: 'error',
+          message:
+            'Web Worker gặp lỗi xử lý dữ liệu hoặc thiếu bộ nhớ. Vui lòng thử giảm quy mô hoặc tải lại trang.',
+        });
+      };
 
       worker.onmessage = (event: MessageEvent<WorkerResponse>) => {
         const msg = event.data;
@@ -412,39 +613,13 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
             break;
           }
           case 'MUTATION_DONE': {
-            if (msg.action === 'add' && msg.question) {
-              showToast(`Đã thêm câu hỏi ${msg.question.code}.`);
-            } else if (msg.action === 'update' && msg.question) {
-              showToast(`Đã cập nhật câu hỏi ${msg.question.code}.`);
-            } else if (msg.action === 'clone' && msg.question) {
-              showToast(
-                `Đã nhân bản phiên bản v${msg.question.version} (${msg.question.code}) ở trạng thái Bản nháp.`,
-                'info',
-              );
-            } else if (
-              (msg.action === 'delete' || msg.action === 'bulk_delete') &&
-              msg.affectedCount > 0
-            ) {
-              showToast(
-                `Đã xóa ${msg.affectedCount.toLocaleString('vi-VN')} câu hỏi.`,
-                'warning',
-                true,
-              );
-            } else if (msg.action === 'undo' && msg.affectedCount > 0) {
-              showToast(
-                `Đã khôi phục ${msg.affectedCount.toLocaleString('vi-VN')} câu hỏi.`,
-                'info',
-              );
-            } else if (msg.action === 'bulk_status') {
-              showToast(
-                `Đã đổi trạng thái cho ${msg.affectedCount.toLocaleString('vi-VN')} câu hỏi.`,
-              );
-            } else if (msg.action === 'bulk_difficulty') {
-              showToast(
-                `Đã đổi độ khó cho ${msg.affectedCount.toLocaleString('vi-VN')} câu hỏi.`,
-              );
+            if (msg.action !== 'undo' && msg.affectedCount > 0) {
+              setHasCustomMutations(true);
             }
-
+            const nextToast = buildMutationToast(msg);
+            if (nextToast) {
+              showToast(nextToast);
+            }
             runQuery(
               filtersRef.current,
               sortFieldRef.current,
@@ -457,6 +632,7 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
             setTelemetry((prev) => ({
               ...prev,
               selectedCount: msg.selectedCount,
+              activeInUseSelectedCount: msg.activeInUseSelectedCount,
             }));
             break;
           }
@@ -481,7 +657,7 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
       count: datasetSize,
     });
     return undefined;
-  }, [datasetSize, dispatchToEngine, runQuery, showToast]);
+  }, [datasetSize, dispatchToEngine, runQuery, buildMutationToast, showToast]);
 
   const totalPages = Math.max(1, Math.ceil(matchedCount / pageSize));
   const safePageIndex = Math.min(pageIndex, totalPages - 1);
@@ -592,6 +768,7 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
         type: 'ADD_QUESTION',
         requestId: nextId(),
         input,
+        activeFilters: filtersRef.current,
       });
     },
     [dispatchToEngine],
@@ -604,6 +781,7 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
         requestId: nextId(),
         rowIndex,
         input,
+        activeFilters: filtersRef.current,
       });
     },
     [dispatchToEngine],
@@ -616,6 +794,7 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
         type: 'CLONE_QUESTION',
         requestId: nextId(),
         rowIndex,
+        activeFilters: filtersRef.current,
       });
     },
     [dispatchToEngine],
@@ -709,6 +888,7 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
   return {
     datasetSize,
     setDatasetSize,
+    hasCustomMutations,
     filters,
     updateFilters,
     resetAllFilters,
@@ -735,7 +915,8 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
     isBuilding,
     buildProgress,
     isQuerying,
-    toast,
+    toasts,
+    showToast,
     dismissToast,
     addQuestion,
     updateQuestion,

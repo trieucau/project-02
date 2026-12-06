@@ -22,6 +22,7 @@ import {
   saveToIndexedDB,
 } from '../utils/draftStorage';
 import { hasValidationErrors, validateQuestionForm } from '../utils/validation';
+import { InlineAlert } from './InlineAlert';
 import { QuestionFormFields } from './QuestionFormFields';
 
 interface QuestionFormDialogProps {
@@ -254,20 +255,27 @@ export function QuestionFormDialog({
         </div>
 
         {hasSavedDraft && (
-          <div className="draft-banner">
-            <span>Phát hiện bản nháp chưa lưu trong IndexedDB.</span>
-            <button
-              type="button"
-              className="btn-link-clear"
-              onClick={handleRestoreDraft}
-            >
-              Khôi phục bản nháp
-            </button>
-          </div>
+          <InlineAlert
+            tone="warning"
+            message="Phát hiện bản nháp chưa lưu trong IndexedDB từ phiên trước."
+            actionLabel="Khôi phục bản nháp"
+            onAction={handleRestoreDraft}
+            onDismiss={() => {
+              void removeFromIndexedDB(DRAFT_KEY);
+              setHasSavedDraft(false);
+            }}
+            className="inline-alert--flush"
+          />
         )}
 
         <form className="dialog-form" noValidate onSubmit={handleSubmit}>
           <div className="dialog-body dialog-body--scroll">
+            {hasValidationErrors(errors) && (
+              <InlineAlert
+                tone="error"
+                message={`Có ${Object.keys(errors).length} trường thông tin chưa hợp lệ. Vui lòng kiểm tra các mục được đánh dấu bên dưới.`}
+              />
+            )}
             <QuestionFormFields
               idPrefix="add"
               values={values}

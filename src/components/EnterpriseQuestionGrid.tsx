@@ -17,12 +17,8 @@ import type {
   ViewMode,
 } from '../types/question';
 import { formatDate, formatNumber } from '../utils/format';
-import {
-  BloomBadge,
-  DifficultyBadge,
-  QuestionTypeBadge,
-  StatusBadge,
-} from './Badges';
+import { BloomBadge, DifficultyBadge, QuestionTypeBadge, StatusBadge } from './Badges';
+import { InlineAlert } from './InlineAlert';
 import { MathContent } from './MathContent';
 import { GridMediaLeading, ImageLightboxModal } from './MediaPreview';
 
@@ -42,6 +38,8 @@ interface EnterpriseQuestionGridProps {
   sortField: QuestionSortField;
   sortDirection: SortDirection;
   emptyMessage: string;
+  hasActiveFilter?: boolean;
+  onResetFilters?: () => void;
   onVirtualRangeChange: (range: { start: number; end: number }) => void;
   onToggleSort: (field: QuestionSortField) => void;
   onToggleSelectRow: (rowIndex: number) => void;
@@ -83,6 +81,8 @@ export function EnterpriseQuestionGrid({
   sortField,
   sortDirection,
   emptyMessage,
+  hasActiveFilter = false,
+  onResetFilters,
   onVirtualRangeChange,
   onToggleSort,
   onToggleSelectRow,
@@ -531,7 +531,12 @@ export function EnterpriseQuestionGrid({
                   colSpan={table.getVisibleLeafColumns().length}
                   className="table-empty"
                 >
-                  {emptyMessage}
+                  <InlineAlert
+                    tone="warning"
+                    message={emptyMessage}
+                    actionLabel={hasActiveFilter ? 'Xóa tất cả bộ lọc' : undefined}
+                    onAction={hasActiveFilter ? onResetFilters : undefined}
+                  />
                 </td>
               </tr>
             ) : (
@@ -623,7 +628,14 @@ export function EnterpriseQuestionGrid({
           </div>
 
           {matchedCount === 0 ? (
-            <div className="virtual-empty">{emptyMessage}</div>
+            <div className="virtual-empty">
+              <InlineAlert
+                tone="warning"
+                message={emptyMessage}
+                actionLabel={hasActiveFilter ? 'Xóa tất cả bộ lọc' : undefined}
+                onAction={hasActiveFilter ? onResetFilters : undefined}
+              />
+            </div>
           ) : isScaledMode ? (
             <div
               className="virtual-body-scaled"

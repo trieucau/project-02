@@ -1,4 +1,4 @@
-import { Columns3, Plus, Rows3, ScrollText } from 'lucide-react';
+import { Columns3, Plus, Rows3, ScrollText, Timer } from 'lucide-react';
 import { useState } from 'react';
 import {
   OPTIONAL_COLUMN_LABELS,
@@ -10,19 +10,31 @@ interface GridToolbarProps {
   viewMode: ViewMode;
   density: RowDensity;
   visibleColumns: Record<OptionalColumnKey, boolean>;
+  toastDurationMs: number;
   onChangeViewMode: (mode: ViewMode) => void;
   onChangeDensity: (density: RowDensity) => void;
   onToggleColumn: (col: OptionalColumnKey) => void;
+  onChangeToastDuration: (durationMs: number) => void;
   onOpenAddDialog: () => void;
 }
+
+const TOAST_DURATION_OPTIONS: { label: string; value: number }[] = [
+  { label: 'Toast: 3 giây', value: 3000 },
+  { label: 'Toast: 5 giây', value: 5000 },
+  { label: 'Toast: 8 giây', value: 8000 },
+  { label: 'Toast: 12 giây', value: 12000 },
+  { label: 'Toast: Không tự tắt', value: 0 },
+];
 
 export function GridToolbar({
   viewMode,
   density,
   visibleColumns,
+  toastDurationMs,
   onChangeViewMode,
   onChangeDensity,
   onToggleColumn,
+  onChangeToastDuration,
   onOpenAddDialog,
 }: GridToolbarProps) {
   const [columnsOpen, setColumnsOpen] = useState(false);
@@ -97,6 +109,22 @@ export function GridToolbar({
       </div>
 
       <div className="grid-toolbar-right">
+        <label className="toast-duration-control">
+          <Timer size={14} aria-hidden="true" />
+          <select
+            aria-label="Thời gian tự tắt toast"
+            className="toast-duration-select"
+            value={toastDurationMs}
+            onChange={(e) => onChangeToastDuration(Number(e.target.value))}
+          >
+            {TOAST_DURATION_OPTIONS.map((opt) => (
+              <option key={opt.value} value={opt.value}>
+                {opt.label}
+              </option>
+            ))}
+          </select>
+        </label>
+
         <button
           type="button"
           className="btn-primary"

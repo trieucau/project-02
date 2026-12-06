@@ -61,6 +61,9 @@ describe('Enterprise Question Bank UI Integration', () => {
     expect(
       within(dialog).getByText('Vui lòng nhập nội dung câu hỏi.'),
     ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/trường thông tin chưa hợp lệ/i),
+    ).toBeInTheDocument();
 
     // 2. Nhập đầy đủ thông tin hợp lệ + chèn ký hiệu vào Phương án A qua nút Công thức MathLive
     await user.type(
@@ -218,6 +221,14 @@ describe('Enterprise Question Bank UI Integration', () => {
       ).toBeInTheDocument();
     });
 
+    // Cảnh báo inline trong BulkActionBar khi có câu hỏi đang sử dụng trong đề thi
+    const bulkRegion = screen.getByRole('region', {
+      name: 'Thao tác hàng loạt',
+    });
+    expect(
+      within(bulkRegion).getByText(/đã từng xuất hiện trong đề thi/i),
+    ).toBeInTheDocument();
+
     // Chọn tất cả kết quả đang lọc môn Ngữ văn
     await user.click(
       screen.getByRole('button', { name: /Chọn tất cả .* kết quả đang lọc/i }),
@@ -248,6 +259,91 @@ describe('Enterprise Question Bank UI Integration', () => {
     await waitFor(() => {
       expect(within(hud).getByText('1.000')).toBeInTheDocument();
       expect(within(hud).getByText('166')).toBeInTheDocument();
+    });
+  }, 15000);
+
+  it('hiển thị cảnh báo inline khi thêm câu hỏi bị ẩn bởi bộ lọc và cho phép bỏ bộ lọc để xem', async () => {
+    const user = userEvent.setup();
+    render(<App initialDatasetSize={1000} />);
+
+    await waitFor(() => {
+      expect(screen.getAllByText('1.000').length).toBeGreaterThanOrEqual(2);
+    });
+    await user.click(screen.getByRole('button', { name: /Phân trang/i }));
+
+    // Bật bộ lọc Môn học = Vật lý
+    await user.selectOptions(screen.getByLabelText('Môn học'), 'Vật lý');
+    await waitFor(() => {
+      expect(screen.getByText(/Đang lọc:/i)).toBeInTheDocument();
+    });
+
+    // Thêm câu hỏi môn Toán học (không khớp bộ lọc Vật lý)
+    await user.click(screen.getByRole('button', { name: /Thêm mới/i }));
+    const dialog = await screen.findByRole(
+      'dialog',
+      { name: /Thêm mới câu hỏi/i },
+      { timeout: 4000 },
+    );
+
+    await user.type(
+      within(dialog).getByLabelText(/Nội dung câu hỏi/i),
+      'Tính nguyên hàm của hàm số $f(x) = \\cos(x)$.',
+    );
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Môn học/i),
+      'Toán học',
+    );
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Khối lớp/i),
+      'Lớp 12',
+    );
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Loại câu hỏi/i),
+      'essay',
+    );
+    await user.type(
+      within(dialog).getByLabelText(/Chuyên đề/i),
+      'Nguyên hàm & Tích phân',
+    );
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Mức Bloom/i),
+      'Thông hiểu',
+    );
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Độ khó/i),
+      'Dễ',
+    );
+    await user.selectOptions(
+      within(dialog).getByLabelText(/Trạng thái/i),
+      'active',
+    );
+
+    await user.click(within(dialog).getByRole('button', { name: 'Lưu' }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(
+        screen.getByText(/không hiển thị ở danh sách hiện tại vì đang bật bộ lọc/i),
+      ).toBeInTheDocument();
+    });
+
+    await user.click(
+      screen.getByRole('button', { name: /Bỏ bộ lọc để xem/i }),
+    );
+    await waitFor(() => {
+      expect(screen.queryByText(/Đang lọc:/i)).not.toBeInTheDocument();
+      expect(screen.getByText('Q00001001')).toBeInTheDocument();
+    });
+
+    // Đổi thời gian tự tắt toast trên thanh công cụ -> xuất hiện toast thông báo ở góc trên
+    await user.selectOptions(
+      screen.getByLabelText('Thời gian tự tắt toast'),
+      '3000',
+    );
+    await waitFor(() => {
+      expect(
+        screen.getByText(/Đã đặt thời gian tự tắt thông báo: 3 giây/i),
+      ).toBeInTheDocument();
     });
   }, 15000);
 });

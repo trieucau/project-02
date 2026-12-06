@@ -69,6 +69,10 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         action: 'add',
         affectedCount: 1,
         question,
+        matchesActiveFilters: engine.matchesFilters(
+          question.rowIndex,
+          req.activeFilters,
+        ),
         telemetry: engine.getTelemetry(engine.getActiveCount()),
       });
       break;
@@ -82,6 +86,10 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         action: 'update',
         affectedCount: 1,
         question,
+        matchesActiveFilters: engine.matchesFilters(
+          question.rowIndex,
+          req.activeFilters,
+        ),
         telemetry: engine.getTelemetry(engine.getActiveCount()),
       });
       break;
@@ -95,6 +103,10 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         action: 'clone',
         affectedCount: 1,
         question,
+        matchesActiveFilters: engine.matchesFilters(
+          question.rowIndex,
+          req.activeFilters,
+        ),
         telemetry: engine.getTelemetry(engine.getActiveCount()),
       });
       break;
@@ -127,10 +139,12 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     case 'TOGGLE_SELECT': {
       engine.toggleRowSelection(req.rowIndex);
       const selectedMap = engine.getSelectedRowSet(req.visibleIndices);
+      const tel = engine.getTelemetry(0);
       post({
         type: 'SELECTION_DONE',
         requestId: req.requestId,
-        selectedCount: engine.getTelemetry(0).selectedCount,
+        selectedCount: tel.selectedCount,
+        activeInUseSelectedCount: tel.activeInUseSelectedCount,
         selectedMap,
       });
       break;
@@ -139,10 +153,12 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     case 'SELECT_ROWS': {
       engine.selectRows(req.rowIndices, req.selected);
       const selectedMap = engine.getSelectedRowSet(req.visibleIndices);
+      const tel = engine.getTelemetry(0);
       post({
         type: 'SELECTION_DONE',
         requestId: req.requestId,
-        selectedCount: engine.getTelemetry(0).selectedCount,
+        selectedCount: tel.selectedCount,
+        activeInUseSelectedCount: tel.activeInUseSelectedCount,
         selectedMap,
       });
       break;
@@ -151,10 +167,12 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     case 'SELECT_ALL_MATCHED': {
       engine.selectAllMatched();
       const selectedMap = engine.getSelectedRowSet(req.visibleIndices);
+      const tel = engine.getTelemetry(0);
       post({
         type: 'SELECTION_DONE',
         requestId: req.requestId,
-        selectedCount: engine.getTelemetry(0).selectedCount,
+        selectedCount: tel.selectedCount,
+        activeInUseSelectedCount: tel.activeInUseSelectedCount,
         selectedMap,
       });
       break;
@@ -166,6 +184,7 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
         type: 'SELECTION_DONE',
         requestId: req.requestId,
         selectedCount: 0,
+        activeInUseSelectedCount: 0,
         selectedMap: {},
       });
       break;

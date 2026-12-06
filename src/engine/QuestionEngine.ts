@@ -179,6 +179,7 @@ export class QuestionEngine {
   private customRecords = new Map<number, CustomQuestionRecord>();
   private lastDeleteUndo: DeleteUndoEntry | null = null;
   private selectedCount = 0;
+  private activeInUseSelectedCount = 0;
 
   constructor(initialCount = 0) {
     if (initialCount > 0) {
@@ -443,6 +444,7 @@ export class QuestionEngine {
     this.customRecords.clear();
     this.lastDeleteUndo = null;
     this.selectedCount = 0;
+    this.activeInUseSelectedCount = 0;
 
     const baseDays = isoDateToEpochDays('2025-01-01');
     const chunkStep = Math.max(100_000, Math.floor(count / 10));
@@ -467,6 +469,7 @@ export class QuestionEngine {
     this.customRecords.clear();
     this.lastDeleteUndo = null;
     this.selectedCount = 0;
+    this.activeInUseSelectedCount = 0;
 
     const baseDays = isoDateToEpochDays('2025-01-01');
     const chunkStep = count >= 1_000_000 ? 500_000 : count;
@@ -1289,6 +1292,80 @@ export class QuestionEngine {
     );
   }
 
+  public matchesFilters(rowIndex: number, filters: QuestionFilters): boolean {
+    if (rowIndex < 0 || rowIndex >= this.length || this.isDeleted(rowIndex)) {
+      return false;
+    }
+
+    const meta = this.packedMeta[rowIndex];
+    if (
+      filters.subjects.length > 0 &&
+      !filters.subjects.includes(SUBJECT_OPTIONS[(meta >>> SHIFT_SUBJECT) & MASK_3])
+    ) {
+      return false;
+    }
+    if (
+      filters.gradeLevels.length > 0 &&
+      !filters.gradeLevels.includes(GRADE_OPTIONS[(meta >>> SHIFT_GRADE) & MASK_2])
+    ) {
+      return false;
+    }
+    if (
+      filters.bloomLevels.length > 0 &&
+      !filters.bloomLevels.includes(BLOOM_OPTIONS[(meta >>> SHIFT_BLOOM) & MASK_2])
+    ) {
+      return false;
+    }
+    if (
+      filters.difficulties.length > 0 &&
+      !filters.difficulties.includes(DIFFICULTY_OPTIONS[(meta >>> SHIFT_DIFF) & MASK_2])
+    ) {
+      return false;
+    }
+    if (
+      filters.questionTypes.length > 0 &&
+      !filters.questionTypes.includes(
+        QUESTION_TYPE_OPTIONS[(meta >>> SHIFT_TYPE) & MASK_3],
+      )
+    ) {
+      return false;
+    }
+    if (
+      filters.statuses.length > 0 &&
+      !filters.statuses.includes(STATUS_OPTIONS[(meta >>> SHIFT_STATUS) & MASK_3])
+    ) {
+      return false;
+    }
+    if (filters.hasImageOnly && !this.hasImage(rowIndex)) {
+      return false;
+    }
+
+    const normalizedKw = normalizeVietnamese(filters.keyword);
+    if (!normalizedKw) {
+      return true;
+    }
+
+    const custom = this.customRecords.get(rowIndex);
+    if (custom) {
+      return (
+        custom.searchNormalized.includes(normalizedKw) ||
+        normalizeVietnamese(custom.id).includes(normalizedKw) ||
+        normalizeVietnamese(custom.code).includes(normalizedKw)
+      );
+    }
+
+    const tpl = QUESTION_TEMPLATES[this.templateIdx[rowIndex]];
+    const subject = SUBJECT_OPTIONS[(meta >>> SHIFT_SUBJECT) & MASK_3];
+    const topic = TOPICS_BY_SUBJECT[subject][(meta >>> SHIFT_TOPIC) & MASK_3] ?? '';
+    const author = AUTHORS[(meta >>> SHIFT_AUTHOR) & MASK_3] ?? '';
+
+    return (
+      tpl.searchNormalized.includes(normalizedKw) ||
+      normalizeVietnamese(topic).includes(normalizedKw) ||
+      normalizeVietnamese(author).includes(normalizedKw)
+    );
+  }
+
   public deleteRows(rowIndices: number[]): number {
     const valid: number[] = [];
     for (const idx of rowIndices) {
@@ -1298,6 +1375,12 @@ export class QuestionEngine {
         if (hasBit(this.selectionMask, idx)) {
           clearBit(this.selectionMask, idx);
           this.selectedCount = Math.max(0, this.selectedCount - 1);
+          if (this.getStatusIdx(idx) === 0 && this.usageCount[idx] > 0) {
+            this.activeInUseSelectedCount = Math.max(
+              0,
+              this.activeInUseSelectedCount - 1,
+            );
+          }
         }
         valid.push(idx);
       }
@@ -1328,6 +1411,35 @@ export class QuestionEngine {
     return restored;
   }
 
+  private isRowActiveInUse(rowIndex: number): boolean {
+    return this.getStatusIdx(rowIndex) === 0 && this.usageCount[rowIndex] > 0;
+  }
+
+  private recomputeActiveInUseSelectedCount(): number {
+    const usedWords = Math.ceil(this.length / 32);
+    const activeStatusBits = this.statusBits[0];
+    let count = 0;
+
+    for (let w = 0; w < usedWords; w++) {
+      let word =
+        this.selectionMask[w] & this.activeMask[w] & activeStatusBits[w];
+      if (word === 0) {
+        continue;
+      }
+      const base = w << 5;
+      while (word !== 0) {
+        const bit = 31 - Math.clz32(word & -word);
+        const idx = base + bit;
+        word &= word - 1;
+        if (this.usageCount[idx] > 0) {
+          count += 1;
+        }
+      }
+    }
+
+    return count;
+  }
+
   public toggleRowSelection(rowIndex: number): boolean {
     if (rowIndex < 0 || rowIndex >= this.length || this.isDeleted(rowIndex)) {
       return false;
@@ -1335,10 +1447,19 @@ export class QuestionEngine {
     if (hasBit(this.selectionMask, rowIndex)) {
       clearBit(this.selectionMask, rowIndex);
       this.selectedCount = Math.max(0, this.selectedCount - 1);
+      if (this.isRowActiveInUse(rowIndex)) {
+        this.activeInUseSelectedCount = Math.max(
+          0,
+          this.activeInUseSelectedCount - 1,
+        );
+      }
       return false;
     }
     setBit(this.selectionMask, rowIndex);
     this.selectedCount += 1;
+    if (this.isRowActiveInUse(rowIndex)) {
+      this.activeInUseSelectedCount += 1;
+    }
     return true;
   }
 
@@ -1351,9 +1472,18 @@ export class QuestionEngine {
       if (selected && !currentlySelected) {
         setBit(this.selectionMask, idx);
         this.selectedCount += 1;
+        if (this.isRowActiveInUse(idx)) {
+          this.activeInUseSelectedCount += 1;
+        }
       } else if (!selected && currentlySelected) {
         clearBit(this.selectionMask, idx);
         this.selectedCount = Math.max(0, this.selectedCount - 1);
+        if (this.isRowActiveInUse(idx)) {
+          this.activeInUseSelectedCount = Math.max(
+            0,
+            this.activeInUseSelectedCount - 1,
+          );
+        }
       }
     }
   }
@@ -1365,11 +1495,13 @@ export class QuestionEngine {
       this.selectionMask[w] = this.lastResultMask[w];
     }
     this.selectedCount = this.lastMatchedCount;
+    this.activeInUseSelectedCount = this.recomputeActiveInUseSelectedCount();
   }
 
   public clearSelection(): void {
     this.selectionMask.fill(0);
     this.selectedCount = 0;
+    this.activeInUseSelectedCount = 0;
   }
 
   public getSelectedRowSet(visibleIndices: number[]): Record<number, boolean> {
@@ -1410,6 +1542,12 @@ export class QuestionEngine {
         }
         updated++;
       }
+    }
+
+    if (targetStIdx !== 0) {
+      this.activeInUseSelectedCount = 0;
+    } else {
+      this.activeInUseSelectedCount = this.recomputeActiveInUseSelectedCount();
     }
 
     return updated;
@@ -1471,6 +1609,7 @@ export class QuestionEngine {
     }
 
     this.selectedCount = 0;
+    this.activeInUseSelectedCount = 0;
     if (writePos > 0) {
       this.lastDeleteUndo = { rowIndices: deletedList.subarray(0, writePos) };
     }
@@ -1505,6 +1644,7 @@ export class QuestionEngine {
       totalRecords: activeTotal,
       matchedRecords,
       selectedCount: this.selectedCount,
+      activeInUseSelectedCount: this.activeInUseSelectedCount,
       indexBuildTimeMs: this.indexBuildTimeMs,
       lastQueryTimeMs: this.lastQueryTimeMs,
       estimatedMemoryMb,

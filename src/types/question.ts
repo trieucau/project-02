@@ -179,6 +179,7 @@ export interface EngineTelemetry {
   totalRecords: number;
   matchedRecords: number;
   selectedCount: number;
+  activeInUseSelectedCount: number;
   indexBuildTimeMs: number;
   lastQueryTimeMs: number;
   estimatedMemoryMb: number;
@@ -187,9 +188,15 @@ export interface EngineTelemetry {
 export type ViewMode = 'virtual' | 'paginated';
 export type RowDensity = 'compact' | 'comfortable';
 
+export type NoticeTone = 'success' | 'warning' | 'error' | 'info';
+
 export interface ToastMessage {
   id: string;
+  tone: NoticeTone;
   message: string;
-  tone: 'success' | 'info' | 'warning';
-  canUndo?: boolean;
+  detail?: string;
+  /** Thời gian tự đóng (ms). Giá trị 0 nghĩa là giữ cố định tới khi người dùng tự đóng. */
+  durationMs?: number;
+  actionType?: 'undo' | 'reset_filters';
+  actionLabel?: string;
 }

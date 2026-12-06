@@ -5,7 +5,23 @@ import { FilterPanel } from './components/FilterPanel';
 import { GridToolbar } from './components/GridToolbar';
 import { Pagination } from './components/Pagination';
 import { PerformanceHud } from './components/PerformanceHud';
-import { ToastBanner } from './components/ToastBanner';
+import { ToastContainer } from './components/ToastContainer';
+import {
+  DEFAULT_DATASET_SIZE,
+  DEFAULT_VISIBLE_COLUMNS,
+  type OptionalColumnKey,
+} from './constants/question';
+import {
+  DEFAULT_TOAST_DURATION_MS,
+  useQuestionEngine,
+} from './hooks/useQuestionEngine';
+import type {
+  Question,
+  RowDensity,
+  ToastMessage,
+  ViewMode,
+} from './types/question';
+import { loadFromIndexedDB, saveToIndexedDB } from './utils/draftStorage';
 
 const QuestionFormDialog = lazy(() =>
   import('./components/QuestionFormDialog').then((m) => ({
@@ -18,14 +34,6 @@ const QuestionDetailDrawer = lazy(() =>
     default: m.QuestionDetailDrawer,
   })),
 );
-import {
-  DEFAULT_DATASET_SIZE,
-  DEFAULT_VISIBLE_COLUMNS,
-  type OptionalColumnKey,
-} from './constants/question';
-import { useQuestionEngine } from './hooks/useQuestionEngine';
-import type { Question, RowDensity, ViewMode } from './types/question';
-import { loadFromIndexedDB, saveToIndexedDB } from './utils/draftStorage';
 
 interface AppProps {
   initialDatasetSize?: number;
@@ -35,6 +43,7 @@ interface UiPreferences {
   viewMode: ViewMode;
   density: RowDensity;
   visibleColumns: Record<OptionalColumnKey, boolean>;
+  toastDurationMs?: number;
 }
 
 const UI_PREF_KEY = 'grid-ui-preferences';
@@ -45,6 +54,9 @@ export function App({ initialDatasetSize = DEFAULT_DATASET_SIZE }: AppProps) {
   const [visibleColumns, setVisibleColumns] = useState<
     Record<OptionalColumnKey, boolean>
   >(DEFAULT_VISIBLE_COLUMNS);
+  const [toastDurationMs, setToastDurationMs] = useState<number>(
+    DEFAULT_TOAST_DURATION_MS,
+  );
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
   const [selectedQuestion, setSelectedQuestion] = useState<Question | null>(
     null,
@@ -64,6 +76,9 @@ export function App({ initialDatasetSize = DEFAULT_DATASET_SIZE }: AppProps) {
       if (prefs.visibleColumns) {
         setVisibleColumns((prev) => ({ ...prev, ...prefs.visibleColumns }));
       }
+      if (typeof prefs.toastDurationMs === 'number') {
+        setToastDurationMs(prefs.toastDurationMs);
+      }
     });
     // Chỉ nạp preference 1 lần khi mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -74,11 +89,13 @@ export function App({ initialDatasetSize = DEFAULT_DATASET_SIZE }: AppProps) {
       nextViewMode: ViewMode,
       nextDensity: RowDensity,
       nextCols: Record<OptionalColumnKey, boolean>,
+      nextToastDurationMs: number,
     ) => {
       void saveToIndexedDB<UiPreferences>(UI_PREF_KEY, {
         viewMode: nextViewMode,
         density: nextDensity,
         visibleColumns: nextCols,
+        toastDurationMs: nextToastDurationMs,
       });
     },
     [],
@@ -87,28 +104,49 @@ export function App({ initialDatasetSize = DEFAULT_DATASET_SIZE }: AppProps) {
   const handleChangeViewMode = useCallback(
     (mode: ViewMode) => {
       engine.setViewMode(mode);
-      persistPrefs(mode, density, visibleColumns);
+      persistPrefs(mode, density, visibleColumns, toastDurationMs);
     },
-    [engine, density, visibleColumns, persistPrefs],
+    [engine, density, visibleColumns, toastDurationMs, persistPrefs],
   );
 
   const handleChangeDensity = useCallback(
     (nextDensity: RowDensity) => {
       setDensity(nextDensity);
-      persistPrefs(engine.viewMode, nextDensity, visibleColumns);
+      persistPrefs(
+        engine.viewMode,
+        nextDensity,
+        visibleColumns,
+        toastDurationMs,
+      );
     },
-    [engine.viewMode, visibleColumns, persistPrefs],
+    [engine.viewMode, visibleColumns, toastDurationMs, persistPrefs],
   );
 
   const handleToggleColumn = useCallback(
     (col: OptionalColumnKey) => {
       setVisibleColumns((prev) => {
         const next = { ...prev, [col]: !prev[col] };
-        persistPrefs(engine.viewMode, density, next);
+        persistPrefs(engine.viewMode, density, next, toastDurationMs);
         return next;
       });
     },
-    [engine.viewMode, density, persistPrefs],
+    [engine.viewMode, density, toastDurationMs, persistPrefs],
+  );
+
+  const handleChangeToastDuration = useCallback(
+    (nextDurationMs: number) => {
+      setToastDurationMs(nextDurationMs);
+      persistPrefs(engine.viewMode, density, visibleColumns, nextDurationMs);
+      engine.showToast({
+        tone: 'info',
+        durationMs: nextDurationMs,
+        message:
+          nextDurationMs > 0
+            ? `Đã đặt thời gian tự tắt thông báo: ${Math.round(nextDurationMs / 1000)} giây.`
+            : 'Đã chuyển thông báo sang chế độ giữ cố định (tắt thủ công).',
+      });
+    },
+    [engine, density, visibleColumns, persistPrefs],
   );
 
   const hasActiveFilter =
@@ -118,11 +156,27 @@ export function App({ initialDatasetSize = DEFAULT_DATASET_SIZE }: AppProps) {
     engine.filters.bloomLevels.length > 0 ||
     engine.filters.difficulties.length > 0 ||
     engine.filters.questionTypes.length > 0 ||
-    engine.filters.statuses.length > 0;
+    engine.filters.statuses.length > 0 ||
+    Boolean(engine.filters.hasImageOnly);
 
   const emptyMessage = hasActiveFilter
     ? 'Không tìm thấy câu hỏi phù hợp với bộ lọc đa thuộc tính hiện tại.'
     : 'Ngân hàng câu hỏi hiện đang trống.';
+
+  const handleToastAction = useCallback(
+    (toast: ToastMessage) => {
+      if (toast.actionType === 'undo') {
+        engine.undoLastDelete();
+        engine.dismissToast(toast.id);
+        return;
+      }
+      if (toast.actionType === 'reset_filters') {
+        engine.resetAllFilters();
+        engine.dismissToast(toast.id);
+      }
+    },
+    [engine],
+  );
 
   return (
     <div className="app-shell">
@@ -142,6 +196,7 @@ export function App({ initialDatasetSize = DEFAULT_DATASET_SIZE }: AppProps) {
         isBuilding={engine.isBuilding}
         buildProgress={engine.buildProgress}
         isQuerying={engine.isQuerying}
+        hasCustomMutations={engine.hasCustomMutations}
         onChangeScale={engine.setDatasetSize}
       />
 
@@ -157,14 +212,17 @@ export function App({ initialDatasetSize = DEFAULT_DATASET_SIZE }: AppProps) {
           viewMode={engine.viewMode}
           density={density}
           visibleColumns={visibleColumns}
+          toastDurationMs={toastDurationMs}
           onChangeViewMode={handleChangeViewMode}
           onChangeDensity={handleChangeDensity}
           onToggleColumn={handleToggleColumn}
+          onChangeToastDuration={handleChangeToastDuration}
           onOpenAddDialog={() => setIsAddDialogOpen(true)}
         />
 
         <BulkActionBar
           selectedCount={engine.telemetry.selectedCount}
+          activeInUseSelectedCount={engine.telemetry.activeInUseSelectedCount}
           matchedRecords={engine.telemetry.matchedRecords}
           onSelectAllMatched={engine.selectAllMatched}
           onClearSelection={engine.clearSelection}
@@ -186,6 +244,8 @@ export function App({ initialDatasetSize = DEFAULT_DATASET_SIZE }: AppProps) {
           sortField={engine.sortField}
           sortDirection={engine.sortDirection}
           emptyMessage={emptyMessage}
+          hasActiveFilter={hasActiveFilter}
+          onResetFilters={engine.resetAllFilters}
           onVirtualRangeChange={engine.setVirtualRange}
           onToggleSort={engine.toggleSort}
           onToggleSelectRow={engine.toggleRowSelection}
@@ -225,10 +285,10 @@ export function App({ initialDatasetSize = DEFAULT_DATASET_SIZE }: AppProps) {
           />
         )}
       </Suspense>
-
-      <ToastBanner
-        toast={engine.toast}
-        onUndo={engine.undoLastDelete}
+      <ToastContainer
+        toasts={engine.toasts}
+        defaultDurationMs={toastDurationMs}
+        onAction={handleToastAction}
         onDismiss={engine.dismissToast}
       />
     </div>

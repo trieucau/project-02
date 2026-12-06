@@ -130,15 +130,46 @@ describe('QuestionEngine — Benchmark & Windowed Operations trên 1M & 10M bả
     expect(cloned.status).toBe('draft');
     expect(engine.getActiveCount()).toBe(1_000_002);
 
-    // 5. Bulk Operations trên hàng trăm nghìn bản ghi khớp bộ lọc
+    // 4b. Kiểm tra matchesFilters() khi câu hỏi khớp vs bị ẩn bởi bộ lọc
+    expect(
+      engine.matchesFilters(updated.rowIndex, {
+        ...EMPTY_FILTERS,
+        subjects: ['Toán học'],
+      }),
+    ).toBe(true);
+    expect(
+      engine.matchesFilters(updated.rowIndex, {
+        ...EMPTY_FILTERS,
+        subjects: ['Vật lý'],
+      }),
+    ).toBe(false);
+    expect(
+      engine.matchesFilters(updated.rowIndex, {
+        ...EMPTY_FILTERS,
+        keyword: 'đạo hàm',
+      }),
+    ).toBe(true);
+    expect(
+      engine.matchesFilters(updated.rowIndex, {
+        ...EMPTY_FILTERS,
+        keyword: 'từ khóa không tồn tại xyz',
+      }),
+    ).toBe(false);
+
+    // 5. Bulk Operations trên hàng trăm nghìn bản ghi khớp bộ lọc & activeInUseSelectedCount
     engine.query(
       { ...EMPTY_FILTERS, subjects: ['Ngữ văn'] },
       'rowIndex',
       'desc',
     );
     engine.selectAllMatched();
-    const bulkSelected = engine.getTelemetry(0).selectedCount;
+    const initialTel = engine.getTelemetry(0);
+    const bulkSelected = initialTel.selectedCount;
     expect(bulkSelected).toBeGreaterThan(160_000);
+    expect(initialTel.activeInUseSelectedCount).toBeGreaterThan(0);
+
+    expect(engine.bulkUpdateStatus('archived')).toBe(bulkSelected);
+    expect(engine.getTelemetry(0).activeInUseSelectedCount).toBe(0);
 
     expect(engine.bulkUpdateStatus('piloting')).toBe(bulkSelected);
     expect(engine.bulkDeleteSelected()).toBe(bulkSelected);

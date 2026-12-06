@@ -24,14 +24,21 @@ export type WorkerRequest =
       type: 'ADD_QUESTION';
       requestId: number;
       input: QuestionMutationInput;
+      activeFilters: QuestionFilters;
     }
   | {
       type: 'UPDATE_QUESTION';
       requestId: number;
       rowIndex: number;
       input: QuestionMutationInput;
+      activeFilters: QuestionFilters;
     }
-  | { type: 'CLONE_QUESTION'; requestId: number; rowIndex: number }
+  | {
+      type: 'CLONE_QUESTION';
+      requestId: number;
+      rowIndex: number;
+      activeFilters: QuestionFilters;
+    }
   | { type: 'DELETE_ROWS'; requestId: number; rowIndices: number[] }
   | { type: 'UNDO_DELETE'; requestId: number }
   | {
@@ -96,11 +103,13 @@ export type WorkerResponse =
         | 'bulk_delete';
       affectedCount: number;
       question?: Question;
+      matchesActiveFilters?: boolean;
       telemetry: EngineTelemetry;
     }
   | {
       type: 'SELECTION_DONE';
       requestId: number;
       selectedCount: number;
+      activeInUseSelectedCount: number;
       selectedMap: Record<number, boolean>;
     };

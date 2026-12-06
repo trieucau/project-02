@@ -34,6 +34,7 @@ import { RichTextField } from './editor/RichTextField';
 import { SymbolQuickPalette } from './editor/SymbolQuickPalette';
 import { MathContent } from './MathContent';
 import { MediaImage } from './MediaPreview';
+import { InlineAlert } from './InlineAlert';
 
 interface QuestionFormFieldsProps {
   idPrefix: string;
@@ -68,6 +69,10 @@ export function QuestionFormFields({
   const [activeOptionPaletteIdx, setActiveOptionPaletteIdx] = useState<
     number | null
   >(null);
+  const [optionFeedback, setOptionFeedback] = useState<{
+    tone: 'warning' | 'error';
+    message: string;
+  } | null>(null);
   const optionInputRefs = useRef<(HTMLInputElement | null)[]>([]);
   const optionFileInputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
@@ -78,6 +83,12 @@ export function QuestionFormFields({
   const isChoiceType =
     values.questionType === 'single_choice' ||
     values.questionType === 'multiple_choice';
+
+  const hasFilledChoiceOptions = values.options.some(
+    (opt) => opt.text.trim().length > 0 || Boolean(opt.draftAttachment || opt.attachment),
+  );
+  const showNonChoiceOptionsWarning =
+    Boolean(values.questionType) && !isChoiceType && hasFilledChoiceOptions;
 
   const openMathModalFor = (
     targetLabel: string,
@@ -152,12 +163,20 @@ export function QuestionFormFields({
   };
 
   const handleOptionImageSelect = async (idx: number, file: File) => {
+    setOptionFeedback(null);
     const res = await prepareDraftAttachment(
       file,
       `Hình minh họa phương án ${values.options[idx]?.label ?? ''}`,
     );
+    if (res.error) {
+      setOptionFeedback({ tone: 'error', message: res.error });
+      return;
+    }
     if (!res.draft) {
       return;
+    }
+    if (res.warning) {
+      setOptionFeedback({ tone: 'warning', message: res.warning });
     }
     const prevDraft = values.options[idx]?.draftAttachment;
     if (prevDraft?.pendingBlob) {
@@ -413,11 +432,18 @@ export function QuestionFormFields({
         </div>
       </div>
 
+      {showNonChoiceOptionsWarning && (
+        <InlineAlert
+          tone="warning"
+          message="Loại câu hỏi mới không dùng danh sách phương án A–F; các phương án đã nhập trước đó sẽ không được lưu."
+        />
+      )}
+
       {isChoiceType && (
         <div className="form-field">
           <div className="rich-field-header">
             <span className="field-label">
-              Phương án trả lời (hỗ trợ MathLive & Ký hiệu nhanh cho từng đáp án)
+              Phương án trả lời (hỗ trợ MathLive, Ký hiệu nhanh & Hình ảnh)
             </span>
             {values.options.length < OPTION_LABELS.length && (
               <button
@@ -430,6 +456,14 @@ export function QuestionFormFields({
               </button>
             )}
           </div>
+
+          {optionFeedback && (
+            <InlineAlert
+              tone={optionFeedback.tone}
+              message={optionFeedback.message}
+              onDismiss={() => setOptionFeedback(null)}
+            />
+          )}
 
           <div className="options-editor">
             {values.options.map((opt, idx) => (

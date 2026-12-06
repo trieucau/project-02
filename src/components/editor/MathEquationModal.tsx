@@ -1,5 +1,7 @@
+import katex from 'katex';
 import { Keyboard, Sigma, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { InlineAlert } from '../InlineAlert';
 import { MathContent } from '../MathContent';
 
 interface MathEquationModalProps {
@@ -104,6 +106,19 @@ export function MathEquationModal({
     };
   }, [isOpen, initialLatex, onClose]);
 
+  const latexSyntaxWarning = useMemo(() => {
+    const cleaned = latex.trim();
+    if (!cleaned) {
+      return null;
+    }
+    try {
+      katex.renderToString(cleaned, { throwOnError: true, displayMode: false });
+      return null;
+    } catch {
+      return 'Cú pháp LaTeX có thể chưa hợp lệ (thiếu ngoặc hoặc lệnh chưa chuẩn).';
+    }
+  }, [latex]);
+
   if (!isOpen) {
     return null;
   }
@@ -206,6 +221,10 @@ export function MathEquationModal({
               onChange={(e) => applyLatex(e.target.value)}
             />
           </div>
+
+          {latexSyntaxWarning && (
+            <InlineAlert tone="warning" message={latexSyntaxWarning} />
+          )}
 
           {latex.trim().length > 0 && (
             <div className="math-preview-box">

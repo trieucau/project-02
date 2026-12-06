@@ -1,4 +1,5 @@
-import { Cpu, Database, Gauge, HardDrive, Layers } from 'lucide-react';
+import { AlertTriangle, Cpu, Database, Gauge, HardDrive, Layers } from 'lucide-react';
+import { useState } from 'react';
 import { DATASET_SCALES } from '../constants/question';
 import type { EngineTelemetry } from '../types/question';
 import { formatNumber } from '../utils/format';
@@ -9,6 +10,7 @@ interface PerformanceHudProps {
   isBuilding: boolean;
   buildProgress: number;
   isQuerying: boolean;
+  hasCustomMutations: boolean;
   onChangeScale: (size: number) => void;
 }
 
@@ -25,8 +27,23 @@ export function PerformanceHud({
   isBuilding,
   buildProgress,
   isQuerying,
+  hasCustomMutations,
   onChangeScale,
 }: PerformanceHudProps) {
+  const [pendingScale, setPendingScale] = useState<number | null>(null);
+
+  const handleScaleClick = (scale: number) => {
+    if (scale === datasetSize) {
+      return;
+    }
+    if (hasCustomMutations) {
+      setPendingScale(scale);
+      return;
+    }
+    setPendingScale(null);
+    onChangeScale(scale);
+  };
+
   return (
     <section
       className="telemetry-hud"
@@ -82,12 +99,45 @@ export function PerformanceHud({
             type="button"
             className={`scale-btn${datasetSize === scale ? ' scale-btn--active' : ''}`}
             disabled={isBuilding}
-            onClick={() => onChangeScale(scale)}
+            onClick={() => handleScaleClick(scale)}
           >
             {SCALE_LABELS[scale] ?? formatNumber(scale)}
           </button>
         ))}
       </div>
+
+      {pendingScale !== null && (
+        <div className="hud-inline-warning" role="alert">
+          <div className="hud-warning-text">
+            <AlertTriangle size={15} aria-hidden="true" />
+            <span>
+              Bạn đang có thay đổi trong phiên hiện tại. Chuyển sang quy mô{' '}
+              <strong>{SCALE_LABELS[pendingScale]}</strong> sẽ nạp lại dữ liệu
+              mẫu mới.
+            </span>
+          </div>
+          <div className="hud-warning-actions">
+            <button
+              type="button"
+              className="btn-hud-confirm"
+              onClick={() => {
+                const target = pendingScale;
+                setPendingScale(null);
+                onChangeScale(target);
+              }}
+            >
+              Xác nhận chuyển
+            </button>
+            <button
+              type="button"
+              className="btn-hud-cancel"
+              onClick={() => setPendingScale(null)}
+            >
+              Giữ lại
+            </button>
+          </div>
+        </div>
+      )}
 
       {isBuilding && (
         <div className="build-progress-wrap" role="status" aria-live="polite">

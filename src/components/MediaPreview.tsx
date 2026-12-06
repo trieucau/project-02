@@ -1,4 +1,4 @@
-import { Image as ImageIcon, X, ZoomIn } from 'lucide-react';
+import { AlertTriangle, Image as ImageIcon, X, ZoomIn } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { resolveAttachmentDisplayUrl } from '../services/mediaStorage';
 import type { QuestionAttachment } from '../types/question';
@@ -17,9 +17,11 @@ export function MediaImage({
   onZoom,
 }: MediaImageProps) {
   const [src, setSrc] = useState<string | null>(attachment.url ?? null);
+  const [loadFailed, setLoadFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
+    setLoadFailed(false);
     void resolveAttachmentDisplayUrl(attachment, preferThumb).then((url) => {
       if (!cancelled) {
         setSrc(url);
@@ -29,6 +31,19 @@ export function MediaImage({
       cancelled = true;
     };
   }, [attachment, preferThumb]);
+
+  if (loadFailed) {
+    return (
+      <div
+        className={`media-error-box ${className}`}
+        role="alert"
+        title={`Không thể tải ảnh: ${attachment.alt || attachment.name}`}
+      >
+        <AlertTriangle size={14} aria-hidden="true" />
+        <span>Ảnh lỗi</span>
+      </div>
+    );
+  }
 
   if (!src) {
     return (
@@ -57,6 +72,7 @@ export function MediaImage({
           loading="lazy"
           decoding="async"
           className="media-img"
+          onError={() => setLoadFailed(true)}
         />
         <span className="media-zoom-overlay" aria-hidden="true">
           <ZoomIn size={14} />
@@ -74,6 +90,7 @@ export function MediaImage({
       loading="lazy"
       decoding="async"
       className={className ? `media-img ${className}` : 'media-img'}
+      onError={() => setLoadFailed(true)}
     />
   );
 }

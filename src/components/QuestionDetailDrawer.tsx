@@ -1,5 +1,4 @@
 import {
-  AlertTriangle,
   CopyPlus,
   Pencil,
   Trash2,
@@ -34,6 +33,7 @@ import {
   QuestionTypeBadge,
   StatusBadge,
 } from './Badges';
+import { InlineAlert } from './InlineAlert';
 import { MathContent } from './MathContent';
 import { ImageLightboxModal, MediaImage } from './MediaPreview';
 import { QuestionFormFields } from './QuestionFormFields';
@@ -264,14 +264,17 @@ export function QuestionDetailDrawer({
           <form className="drawer-form" noValidate onSubmit={handleSaveEdit}>
             <div className="drawer-body">
               {isInUseActive && (
-                <div className="edit-guard-alert">
-                  <AlertTriangle size={16} aria-hidden="true" />
-                  <span>
-                    Câu hỏi đang hoạt động và đã dùng trong{' '}
-                    <strong>{question.usageCount}</strong> lượt thi. Khuyến nghị{' '}
-                    <strong>Nhân bản phiên bản mới</strong> để bảo toàn lịch sử điểm.
-                  </span>
-                </div>
+                <InlineAlert
+                  tone="warning"
+                  message={`Câu hỏi đang hoạt động và đã dùng trong ${question.usageCount} lượt thi. Khuyến nghị Nhân bản phiên bản mới để bảo toàn lịch sử điểm.`}
+                />
+              )}
+
+              {hasValidationErrors(errors) && (
+                <InlineAlert
+                  tone="error"
+                  message={`Có ${Object.keys(errors).length} trường thông tin chưa hợp lệ. Vui lòng kiểm tra lại trước khi lưu.`}
+                />
               )}
 
               <QuestionFormFields
@@ -305,12 +308,10 @@ export function QuestionDetailDrawer({
           <>
             <div className="drawer-body">
               {isInUseActive && (
-                <div className="edit-guard-alert">
-                  <AlertTriangle size={16} aria-hidden="true" />
-                  <span>
-                    Đã sử dụng trong <strong>{question.usageCount}</strong> đề thi — nên nhân bản phiên bản mới khi thay đổi nội dung học thuật.
-                  </span>
-                </div>
+                <InlineAlert
+                  tone="warning"
+                  message={`Đã sử dụng trong ${question.usageCount} đề thi — nên nhân bản phiên bản mới khi thay đổi nội dung học thuật.`}
+                />
               )}
 
               <section className="detail-section">

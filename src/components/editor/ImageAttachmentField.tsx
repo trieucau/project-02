@@ -5,7 +5,8 @@ import {
   prepareDraftAttachment,
   revokeSafeObjectUrl,
 } from '../../services/mediaStorage';
-import type { DraftQuestionAttachment } from '../../types/question';
+import type { DraftQuestionAttachment, NoticeTone } from '../../types/question';
+import { InlineAlert } from '../InlineAlert';
 
 interface ImageAttachmentFieldProps {
   drafts: DraftQuestionAttachment[];
@@ -31,7 +32,10 @@ export function ImageAttachmentField({
   maxImages = 4,
   onChange,
 }: ImageAttachmentFieldProps) {
-  const [error, setError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{
+    tone: NoticeTone;
+    message: string;
+  } | null>(null);
   const [isDragging, setIsDragging] = useState(false);
   const [showUrlInput, setShowUrlInput] = useState(false);
   const [urlInput, setUrlInput] = useState('');
@@ -39,30 +43,56 @@ export function ImageAttachmentField({
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const handleFiles = async (files: FileList | File[]) => {
-    setError(null);
+    setFeedback(null);
     const remaining = maxImages - drafts.length;
     if (remaining <= 0) {
-      setError(`Tối đa ${maxImages} hình ảnh cho một câu hỏi.`);
+      setFeedback({
+        tone: 'warning',
+        message: `Đã đạt giới hạn tối đa ${maxImages} hình ảnh cho một câu hỏi.`,
+      });
       return;
     }
 
     setIsProcessing(true);
     const nextDrafts = [...drafts];
-    const list = Array.from(files).slice(0, remaining);
+    const inputList = Array.from(files);
+    if (inputList.length > remaining) {
+      setFeedback({
+        tone: 'warning',
+        message: `Chỉ lấy ${remaining} ảnh đầu tiên do giới hạn tối đa ${maxImages} ảnh.`,
+      });
+    }
+
+    const list = inputList.slice(0, remaining);
+    let addedCount = 0;
 
     for (const file of list) {
       const res = await prepareDraftAttachment(file);
       if (res.error) {
-        setError(res.error);
+        setFeedback({ tone: 'error', message: res.error });
         continue;
       }
       if (res.draft) {
         nextDrafts.push(res.draft);
+        addedCount += 1;
+        if (res.warning) {
+          setFeedback({ tone: 'warning', message: res.warning });
+        }
       }
     }
 
     setIsProcessing(false);
     onChange(nextDrafts);
+    if (addedCount > 0 && !feedback) {
+      setFeedback((prev) =>
+        prev
+          ? prev
+          : {
+              tone: 'success',
+              message: `Đã đính kèm tạm ${addedCount} ảnh (sẽ lưu chính thức khi bấm Lưu).`,
+            },
+      );
+    }
   };
 
   const handlePaste = (event: React.ClipboardEvent<HTMLDivElement>) => {
@@ -86,20 +116,27 @@ export function ImageAttachmentField({
   };
 
   const handleAddExternalUrl = () => {
-    setError(null);
+    setFeedback(null);
     if (drafts.length >= maxImages) {
-      setError(`Tối đa ${maxImages} hình ảnh cho một câu hỏi.`);
+      setFeedback({
+        tone: 'warning',
+        message: `Đã đạt giới hạn tối đa ${maxImages} hình ảnh cho một câu hỏi.`,
+      });
       return;
     }
     const res = createDraftFromExternalUrl(urlInput);
     if (res.error) {
-      setError(res.error);
+      setFeedback({ tone: 'error', message: res.error });
       return;
     }
     if (res.draft) {
       onChange([...drafts, res.draft]);
       setUrlInput('');
       setShowUrlInput(false);
+      setFeedback({
+        tone: 'success',
+        message: 'Đã thêm liên kết hình ảnh hợp lệ.',
+      });
     }
   };
 
@@ -208,10 +245,12 @@ export function ImageAttachmentField({
         </div>
       )}
 
-      {error && (
-        <p className="field-error" role="alert">
-          {error}
-        </p>
+      {feedback && (
+        <InlineAlert
+          tone={feedback.tone}
+          message={feedback.message}
+          onDismiss={() => setFeedback(null)}
+        />
       )}
 
       {drafts.length > 0 && (

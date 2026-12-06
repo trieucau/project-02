@@ -321,7 +321,7 @@ function readBlobText(blob: Blob): Promise<string> {
 export async function prepareDraftAttachment(
   file: File,
   altText?: string,
-): Promise<{ draft?: DraftQuestionAttachment; error?: string }> {
+): Promise<{ draft?: DraftQuestionAttachment; warning?: string; error?: string }> {
   if (
     !ALLOWED_IMAGE_MIME_TYPES.includes(
       file.type as (typeof ALLOWED_IMAGE_MIME_TYPES)[number],
@@ -346,6 +346,7 @@ export async function prepareDraftAttachment(
   if (file.type === 'image/svg+xml') {
     const rawSvg = await readBlobText(file);
     const safeSvg = DOMPurify.sanitize(rawSvg, { USE_PROFILES: { svg: true } });
+    const wasSanitized = safeSvg.length < rawSvg.length - 5;
     const svgBlob = new Blob([safeSvg], { type: 'image/svg+xml' });
     const previewUrl = createSafeObjectUrl(svgBlob);
     return {
@@ -362,12 +363,19 @@ export async function prepareDraftAttachment(
         previewUrl,
         pendingBlob: svgBlob,
       },
+      warning: wasSanitized
+        ? 'Đã tự động loại bỏ thẻ/thuộc tính không an toàn khỏi tệp SVG.'
+        : undefined,
     };
   }
 
   const full = await compressWithCanvas(file, MAX_FULL_DIMENSION, 0.82);
   const thumb = await compressWithCanvas(full.blob, MAX_THUMB_DIMENSION, 0.72);
   const previewUrl = createSafeObjectUrl(full.blob);
+  const savedPercent =
+    file.size > 0 && full.blob.size < file.size
+      ? Math.round(((file.size - full.blob.size) / file.size) * 100)
+      : 0;
 
   return {
     draft: {
@@ -384,6 +392,10 @@ export async function prepareDraftAttachment(
       pendingBlob: full.blob,
       pendingThumbBlob: thumb.blob,
     },
+    warning:
+      savedPercent >= 15
+        ? `Ảnh đã được tự động nén WebP (giảm ${savedPercent}% dung lượng) để tối ưu RAM.`
+        : undefined,
   };
 }
 
