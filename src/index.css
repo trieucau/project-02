@@ -667,6 +667,40 @@ body {
   font-size: 0.95rem;
 }
 
+.virtual-body-scaled {
+  position: relative;
+  width: 100%;
+}
+
+.virtual-sticky-viewport {
+  position: sticky;
+  top: 38px;
+  width: 100%;
+  overflow: hidden;
+}
+
+.virtual-status-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 20px;
+  border-top: 1px solid #e2e8f0;
+  background-color: #f8fafc;
+  font-size: 0.8rem;
+  color: #475569;
+}
+
+.scaled-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background-color: #e0f2fe;
+  color: #0369a1;
+  font-weight: 600;
+  font-size: 0.74rem;
+}
+
 .table-wrapper {
   width: 100%;
   overflow-x: auto;

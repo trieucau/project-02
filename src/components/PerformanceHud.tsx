@@ -16,6 +16,7 @@ const SCALE_LABELS: Record<number, string> = {
   1_000: '1K',
   100_000: '100K',
   1_000_000: '1M',
+  10_000_000: '10M',
 };
 
 export function PerformanceHud({

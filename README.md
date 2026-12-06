@@ -1,6 +1,6 @@
-# Quản lý Ngân hàng Câu hỏi — Enterprise Data Management Grid (1.000.000+ bản ghi)
+# Quản lý Ngân hàng Câu hỏi — Enterprise Data Management Grid (1.000.000 – 10.000.000 bản ghi)
 
-Ứng dụng **Frontend Question Bank Management Module** được xây dựng theo định hướng kỹ thuật từ `PRE_ONBOARDING_STUDY_GUIDE.md`, kết hợp các công nghệ bảng & khảo thí chuẩn doanh nghiệp với kiến trúc **Off-Main-Thread (Web Worker + Columnar TypedArrays + Bitset + Viewport Virtualization)** giúp thao tác mượt mà trên **1.000.000 bản ghi** mà không bị đơ hay lag giao diện.
+Ứng dụng **Frontend Question Bank Management Module** được xây dựng theo định hướng kỹ thuật từ `PRE_ONBOARDING_STUDY_GUIDE.md`, kết hợp các công nghệ bảng & khảo thí chuẩn doanh nghiệp với kiến trúc **Off-Main-Thread (Web Worker + Bit-Packed Columnar TypedArrays + Bitset + Scaled Virtual Scroll)** giúp thao tác mượt mà tới **10.000.000 bản ghi** trong trình duyệt mà không bị đơ hay lag giao diện.
 
 ---
 
@@ -8,9 +8,10 @@
 
 * **React 18 + TypeScript (`strict: true`) + Vite:** Tận dụng `useTransition`, `useMemo`, `useCallback` và custom hook `useQuestionEngine`.
 * **TanStack Table v8 (`@tanstack/react-table`):** Quản lý cấu trúc cột, hiển thị/ẩn cột, sắp xếp, chọn dòng và Custom Cell Rendering theo tư duy controlled state tương đồng Kendo React Grid.
-* **TanStack Virtual (`@tanstack/react-virtual`):** Viewport virtualization cho chế độ **Cuộn ảo 1.000.000 dòng** (DOM chỉ render ~20–35 dòng trong khung nhìn, `contain: strict`), hỗ trợ chuyển đổi linh hoạt sang chế độ **Phân trang** (`10 / 25 / 50 / 100` dòng/trang).
-* **Web Worker + Columnar TypedArrays + Bitset Engine (`Uint32Array`, `Int32Array`):**
-  * Chạy tách biệt khỏi Main Thread (`src/engine/questionEngine.worker.ts`), truyền mảng chỉ mục khớp bằng **Zero-Copy Transferable `ArrayBuffer`**.
+* **TanStack Virtual (`@tanstack/react-virtual`) + Scaled Virtual Scroll:** Viewport virtualization cho chế độ **Cuộn ảo 10M dòng**; tự động chuyển sang **Scaled Virtual Windowing** khi chiều cao logic vượt giới hạn `~33.5M px` của trình duyệt Chrome (nén tọa độ thanh cuộn về `8M px` và bắt sự kiện `wheel` 1:1 pixel mượt 60 FPS), hỗ trợ chuyển đổi linh hoạt sang chế độ **Phân trang** (`10 / 25 / 50 / 100` dòng/trang).
+* **Web Worker + Bit-Packed Columnar + Bitset Engine (`Uint32Array`, `Int32Array`):**
+  * Nén 11 thuộc tính vào **1 `Uint32Array` (4 bytes/dòng)** giúp giảm tổng RAM 10 triệu bản ghi xuống ~190–230 MB.
+  * Chạy tách biệt khỏi Main Thread (`src/engine/questionEngine.worker.ts`) với `initDatasetAsync` theo từng chunk, truyền mảng chỉ mục khớp bằng **Zero-Copy Transferable `ArrayBuffer`**.
   * Lọc kết hợp đa thuộc tính bằng phép toán bit `AND` trên Bitset (`~125 KB` mỗi thuộc tính cho 1 triệu bản ghi).
   * Chỉ hydrate dữ liệu chi tiết cho đúng dải dòng đang hiển thị trên màn hình.
 * **KaTeX + DOMPurify:** Hiển thị công thức Toán/Lý/Hóa chuẩn xác và làm sạch HTML chống XSS.
@@ -29,7 +30,7 @@
 5. **Vòng đời kiểm duyệt & Audit:** `Trạng thái` (*Đang sử dụng, Chờ duyệt, Bản nháp, Thử nghiệm, Lưu trữ*), `Người biên soạn`, `Người duyệt`, `Ngày tạo`, `Cập nhật gần nhất`.
 
 ### Chức năng chính
-* **Chuyển quy mô dữ liệu tức thì:** `1K` / `100K` / `1.000.000` bản ghi kèm **Live Performance HUD** đo thời gian dựng Bitset, thời gian truy vấn Worker (`ms`) và RAM Engine.
+* **Chuyển quy mô dữ liệu tức thì:** `1K` / `100K` / `1M` / `10M` bản ghi kèm **Live Performance HUD** đo thời gian dựng Bitset, thời gian truy vấn Worker (`ms`) và RAM Engine.
 * **Tìm kiếm & Lọc đa thuộc tính:** Tìm kiếm bỏ dấu tiếng Việt (hỗ trợ phím tắt `Ctrl+K`), lọc đồng thời theo 6 nhóm thuộc tính kèm **Facet Counts** và **Active Filter Chips**.
 * **Sắp xếp & Tùy biến bảng:** Sắp xếp theo `ID`, `Bloom`, `Độ khó`, `Tỷ lệ đúng`, `Lượt dùng`, `Ngày tạo`; ẩn/hiện cột; chuyển mật độ `Gọn` / `Thoáng`.
 * **CRUD đầy đủ + Kiểm soát phiên bản:**

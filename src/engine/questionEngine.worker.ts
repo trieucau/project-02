@@ -2,6 +2,7 @@ import { QuestionEngine } from './QuestionEngine';
 import type { WorkerRequest, WorkerResponse } from './workerProtocol';
 
 const engine = new QuestionEngine();
+let activeInitId = 0;
 
 function post(message: WorkerResponse, transfer?: Transferable[]): void {
   if (transfer && transfer.length > 0) {
@@ -11,19 +12,28 @@ function post(message: WorkerResponse, transfer?: Transferable[]): void {
   }
 }
 
-self.onmessage = (event: MessageEvent<WorkerRequest>) => {
+self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
   const req = event.data;
 
   switch (req.type) {
     case 'INIT': {
-      engine.initDataset(req.count, (percent) => {
-        post({ type: 'INIT_PROGRESS', requestId: req.requestId, percent });
-      });
-      post({
-        type: 'INIT_DONE',
-        requestId: req.requestId,
-        telemetry: engine.getTelemetry(engine.getActiveCount()),
-      });
+      activeInitId = req.requestId;
+      const completed = await engine.initDatasetAsync(
+        req.count,
+        (percent) => {
+          if (req.requestId === activeInitId) {
+            post({ type: 'INIT_PROGRESS', requestId: req.requestId, percent });
+          }
+        },
+        () => req.requestId !== activeInitId,
+      );
+      if (completed) {
+        post({
+          type: 'INIT_DONE',
+          requestId: req.requestId,
+          telemetry: engine.getTelemetry(engine.getActiveCount()),
+        });
+      }
       break;
     }
 

@@ -97,27 +97,27 @@ describe('Enterprise Question Bank UI Integration', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(screen.getAllByText('1.001').length).toBeGreaterThanOrEqual(2);
-      expect(screen.getByText('Q0001001')).toBeInTheDocument();
+      expect(screen.getByText('Q00001001')).toBeInTheDocument();
     });
 
     // 3. Mở Drawer chi tiết của câu hỏi mới -> Chỉnh sửa -> Nhân bản v2 -> Xóa & Hoàn tác
     await user.click(
-      screen.getByRole('button', { name: /Xem chi tiết TOAN-12-0001001/i }),
+      screen.getByRole('button', { name: /Xem chi tiết TOAN-12-00001001/i }),
     );
     const drawer = screen.getByRole('dialog', {
-      name: /Chi tiết câu hỏi Q0001001/i,
+      name: /Chi tiết câu hỏi Q00001001/i,
     });
     expect(within(drawer).getByText('Bất đẳng thức Cô-si')).toBeInTheDocument();
 
     await user.click(within(drawer).getByRole('button', { name: /Nhân bản/i }));
     await waitFor(() => {
       expect(screen.getAllByText('1.002').length).toBeGreaterThanOrEqual(2);
-      expect(screen.getByText('Q0001002')).toBeInTheDocument();
+      expect(screen.getByText('Q00001002')).toBeInTheDocument();
     });
 
-    // Mở chi tiết Q0001002 và xóa -> Undo
+    // Mở chi tiết Q00001002 và xóa -> Undo
     await user.click(
-      screen.getByRole('button', { name: /Xem chi tiết TOAN-12-0001002/i }),
+      screen.getByRole('button', { name: /Xem chi tiết TOAN-12-00001002/i }),
     );
     const drawer2 = screen.getByRole('dialog');
     await user.click(within(drawer2).getByRole('button', { name: /Xóa câu hỏi/i }));

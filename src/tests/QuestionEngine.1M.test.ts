@@ -50,13 +50,13 @@ describe('QuestionEngine — Benchmark & Operations trên 1.000.000 bản ghi', 
     expect(kwRes.telemetry.lastQueryTimeMs).toBeLessThan(150);
 
     const idRes = engine.query(
-      { ...EMPTY_FILTERS, keyword: 'Q0500000' },
+      { ...EMPTY_FILTERS, keyword: 'Q00500000' },
       'rowIndex',
       'desc',
     );
     expect(idRes.indices.length).toBe(1);
     const exactRow = engine.getRows([idRes.indices[0]])[0];
-    expect(exactRow.id).toBe('Q0500000');
+    expect(exactRow.id).toBe('Q00500000');
 
     // 3. Sắp xếp trên tập lọc
     const sortRes = engine.query(
@@ -87,7 +87,7 @@ describe('QuestionEngine — Benchmark & Operations trên 1.000.000 bản ghi', 
       author: 'Nguyễn Minh Anh',
     });
     expect(engine.getActiveCount()).toBe(1_000_001);
-    expect(added.id).toBe('Q1000001');
+    expect(added.id).toBe('Q01000001');
 
     const updated = engine.updateQuestion(added.rowIndex, {
       content: 'Tính đạo hàm cấp hai của hàm số $y = \\sin(2x) + e^{3x}$.',
@@ -133,4 +133,53 @@ describe('QuestionEngine — Benchmark & Operations trên 1.000.000 bản ghi', 
     expect(restoredCount).toBe(bulkSelected);
     expect(engine.getActiveCount()).toBe(1_000_002);
   });
+
+  it('xử lý thực tế quy mô 10.000.000 (10 triệu) bản ghi với Packed Bitset, tìm kiếm, CRUD & Bulk Ops ~1.66M dòng', () => {
+    const engine = new QuestionEngine();
+    engine.initDataset(10_000_000);
+
+    const initTelemetry = engine.getTelemetry(10_000_000);
+    expect(initTelemetry.totalRecords).toBe(10_000_000);
+    expect(initTelemetry.estimatedMemoryMb).toBeLessThan(260);
+
+    // Lọc đa thuộc tính trên 10 triệu bản ghi
+    const multiFilterRes = engine.query(
+      {
+        ...EMPTY_FILTERS,
+        subjects: ['Toán học'],
+        gradeLevels: ['Lớp 12'],
+        bloomLevels: ['Vận dụng'],
+        statuses: ['active'],
+      },
+      'rowIndex',
+      'desc',
+    );
+    expect(multiFilterRes.indices.length).toBeGreaterThan(50_000);
+    expect(multiFilterRes.telemetry.lastQueryTimeMs).toBeLessThan(350);
+
+    // Tìm chính xác dòng thứ 10.000.000
+    const idRes = engine.query(
+      { ...EMPTY_FILTERS, keyword: 'Q10000000' },
+      'rowIndex',
+      'desc',
+    );
+    expect(idRes.indices.length).toBe(1);
+    expect(engine.getRows([idRes.indices[0]])[0].id).toBe('Q10000000');
+
+    // Bulk Ops trên > 1.66 triệu bản ghi Ngữ văn (sau khi query giữ lastResultMask)
+    engine.query(
+      { ...EMPTY_FILTERS, subjects: ['Ngữ văn'] },
+      'rowIndex',
+      'desc',
+    );
+    engine.selectAllMatched();
+    const bulkSelected = engine.getTelemetry(0).selectedCount;
+    expect(bulkSelected).toBeGreaterThan(1_600_000);
+
+    expect(engine.bulkUpdateStatus('piloting')).toBe(bulkSelected);
+    expect(engine.bulkDeleteSelected()).toBe(bulkSelected);
+    expect(engine.getActiveCount()).toBe(10_000_000 - bulkSelected);
+    expect(engine.undoLastDelete()).toBe(bulkSelected);
+    expect(engine.getActiveCount()).toBe(10_000_000);
+  }, 20000);
 });

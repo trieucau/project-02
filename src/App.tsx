@@ -121,8 +121,7 @@ export function App({ initialDatasetSize = DEFAULT_DATASET_SIZE }: AppProps) {
           <div className="brand-eyebrow">Question Bank Management Module</div>
           <h1 className="page-title">Ngân hàng câu hỏi</h1>
           <p className="page-subtitle">
-            Kiến trúc Web Worker + Bitset + Virtual Grid xử lý quy mô 1.000.000
-            bản ghi không giật lag
+            Kiến trúc Web Worker + Packed Columnar + Bitset + Scaled Virtual Grid hỗ trợ tới 10.000.000 bản ghi không giật lag
           </p>
         </div>
       </header>

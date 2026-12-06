@@ -37,7 +37,7 @@ export function GridToolbar({
             onClick={() => onChangeViewMode('virtual')}
           >
             <ScrollText size={14} aria-hidden="true" />
-            Cuộn ảo 1M dòng
+            Cuộn ảo 10M dòng
           </button>
           <button
             type="button"

@@ -8,7 +8,7 @@ import type {
   QuestionType,
 } from '../types/question';
 
-export const DATASET_SCALES = [1_000, 100_000, 1_000_000] as const;
+export const DATASET_SCALES = [1_000, 100_000, 1_000_000, 10_000_000] as const;
 export const DEFAULT_DATASET_SIZE = 1_000_000;
 export const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 

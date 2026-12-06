@@ -6,7 +6,7 @@ import {
 } from '@tanstack/react-table';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ArrowUp, ArrowUpDown, Eye } from 'lucide-react';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { OptionalColumnKey } from '../constants/question';
 import type {
   Question,
@@ -15,7 +15,7 @@ import type {
   SortDirection,
   ViewMode,
 } from '../types/question';
-import { formatDate } from '../utils/format';
+import { formatDate, formatNumber } from '../utils/format';
 import {
   BloomBadge,
   DifficultyBadge,
@@ -23,6 +23,9 @@ import {
   StatusBadge,
 } from './Badges';
 import { MathContent } from './MathContent';
+
+const MAX_SCROLL_HEIGHT_PX = 8_000_000;
+const HEADER_HEIGHT_PX = 38;
 
 interface EnterpriseQuestionGridProps {
   viewMode: ViewMode;
@@ -84,15 +87,37 @@ export function EnterpriseQuestionGrid({
 }: EnterpriseQuestionGridProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const totalMatched = matchedIndices.length;
+  const rowHeight = density === 'compact' ? 52 : 66;
+  const rawTotalHeight = totalMatched * rowHeight;
+  const isScaledMode =
+    viewMode === 'virtual' && rawTotalHeight > MAX_SCROLL_HEIGHT_PX;
+
+  const [viewportHeight, setViewportHeight] = useState(520);
+  const [logicalScrollTop, setLogicalScrollTop] = useState(0);
+  const isSyncingFromWheelRef = useRef(false);
+
+  useEffect(() => {
+    const el = scrollContainerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const updateSize = () => {
+      const nextH = Math.max(240, el.clientHeight - HEADER_HEIGHT_PX);
+      setViewportHeight(nextH);
+    };
+    updateSize();
+    const observer = new ResizeObserver(updateSize);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [viewMode]);
 
   const allVisibleSelected =
     activeWindowIndices.length > 0 &&
     activeWindowIndices.every((idx) => Boolean(selectedMap[idx]));
 
-  const rowHeight = density === 'compact' ? 52 : 66;
-
+  // Standard TanStack Virtualizer khi tổng chiều cao <= 8M px
   const rowVirtualizer = useVirtualizer({
-    count: viewMode === 'virtual' ? totalMatched : 0,
+    count: viewMode === 'virtual' && !isScaledMode ? totalMatched : 0,
     getScrollElement: () => scrollContainerRef.current,
     estimateSize: () => rowHeight,
     overscan: 10,
@@ -100,10 +125,39 @@ export function EnterpriseQuestionGrid({
 
   const virtualItems = rowVirtualizer.getVirtualItems();
 
+  // Tính khoảng dòng cho Scaled Virtual Mode (1M - 10M+ dòng)
+  const maxLogicalScroll = Math.max(0, rawTotalHeight - viewportHeight);
+  const maxDomScroll = Math.max(1, MAX_SCROLL_HEIGHT_PX - viewportHeight);
+  const clampedLogicalTop = Math.min(logicalScrollTop, maxLogicalScroll);
+
+  const scaledFirstIdx = isScaledMode
+    ? Math.floor(clampedLogicalTop / rowHeight)
+    : 0;
+  const scaledSubOffset = isScaledMode
+    ? clampedLogicalTop - scaledFirstIdx * rowHeight
+    : 0;
+  const scaledVisibleCount = isScaledMode
+    ? Math.min(
+        totalMatched - scaledFirstIdx,
+        Math.ceil(viewportHeight / rowHeight) + 2,
+      )
+    : 0;
+
+  // Cập nhật range cần hydrate từ Worker
   useEffect(() => {
     if (viewMode !== 'virtual' || totalMatched === 0) {
       return;
     }
+    if (isScaledMode) {
+      const start = Math.max(0, scaledFirstIdx - 10);
+      const end = Math.min(
+        totalMatched,
+        scaledFirstIdx + scaledVisibleCount + 10,
+      );
+      onVirtualRangeChange({ start, end });
+      return;
+    }
+
     if (virtualItems.length === 0) {
       onVirtualRangeChange({ start: 0, end: Math.min(totalMatched, 30) });
       return;
@@ -113,23 +167,97 @@ export function EnterpriseQuestionGrid({
     const start = Math.max(0, first - 12);
     const end = Math.min(totalMatched, last + 13);
     onVirtualRangeChange({ start, end });
-  }, [viewMode, totalMatched, virtualItems, onVirtualRangeChange]);
+  }, [
+    viewMode,
+    totalMatched,
+    isScaledMode,
+    scaledFirstIdx,
+    scaledVisibleCount,
+    virtualItems,
+    onVirtualRangeChange,
+  ]);
 
   // Cuộn về đầu khi đổi filter/sort làm thay đổi tập kết quả
   useEffect(() => {
+    setLogicalScrollTop(0);
     if (viewMode === 'virtual' && scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
   }, [matchedIndices, viewMode]);
 
+  // Wheel listener mượt 1:1 pixel trong Scaled Virtual Mode
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container || !isScaledMode) {
+      return;
+    }
+
+    const handleWheel = (event: WheelEvent) => {
+      if (Math.abs(event.deltaY) < Math.abs(event.deltaX)) {
+        return;
+      }
+      event.preventDefault();
+      setLogicalScrollTop((prev) => {
+        const next = Math.max(
+          0,
+          Math.min(maxLogicalScroll, prev + event.deltaY),
+        );
+        if (maxLogicalScroll > 0) {
+          isSyncingFromWheelRef.current = true;
+          container.scrollTop = Math.round(
+            (next / maxLogicalScroll) * maxDomScroll,
+          );
+          requestAnimationFrame(() => {
+            isSyncingFromWheelRef.current = false;
+          });
+        }
+        return next;
+      });
+    };
+
+    container.addEventListener('wheel', handleWheel, { passive: false });
+    return () => container.removeEventListener('wheel', handleWheel);
+  }, [isScaledMode, maxLogicalScroll, maxDomScroll]);
+
+  const handleScaledContainerScroll = () => {
+    if (!isScaledMode || isSyncingFromWheelRef.current) {
+      return;
+    }
+    const container = scrollContainerRef.current;
+    if (!container || maxLogicalScroll <= 0) {
+      return;
+    }
+    const ratio = container.scrollTop / maxDomScroll;
+    setLogicalScrollTop(Math.round(ratio * maxLogicalScroll));
+  };
+
   const tableData = useMemo(() => {
     if (viewMode === 'paginated') {
       return paginatedRows;
     }
+    if (isScaledMode) {
+      const slice: Question[] = [];
+      for (let i = 0; i < scaledVisibleCount; i++) {
+        const q = rowsByIndex[matchedIndices[scaledFirstIdx + i]];
+        if (q) {
+          slice.push(q);
+        }
+      }
+      return slice;
+    }
     return virtualItems
       .map((item) => rowsByIndex[matchedIndices[item.index]])
       .filter((q): q is Question => Boolean(q));
-  }, [viewMode, paginatedRows, virtualItems, rowsByIndex, matchedIndices]);
+  }, [
+    viewMode,
+    isScaledMode,
+    paginatedRows,
+    scaledVisibleCount,
+    scaledFirstIdx,
+    virtualItems,
+    rowsByIndex,
+    matchedIndices,
+  ]);
 
   const columns = useMemo(
     () => [
@@ -160,7 +288,7 @@ export function EnterpriseQuestionGrid({
       }),
       columnHelper.accessor('id', {
         id: 'id',
-        size: 112,
+        size: 120,
         header: () => (
           <button
             type="button"
@@ -186,7 +314,7 @@ export function EnterpriseQuestionGrid({
       }),
       columnHelper.accessor('code', {
         id: 'code',
-        size: 155,
+        size: 165,
         header: 'Mã câu hỏi',
         cell: (info) => <span className="cell-code">{info.getValue()}</span>,
       }),
@@ -434,11 +562,12 @@ export function EnterpriseQuestionGrid({
     );
   }
 
-  // Virtual Scroll Mode (1,000,000 rows @ 60 FPS)
   const visibleLeafCols = table.getVisibleLeafColumns();
   const gridTemplateColumns = visibleLeafCols
     .map((col) =>
-      col.id === 'content' ? `minmax(${col.getSize()}px, 1fr)` : `${col.getSize()}px`,
+      col.id === 'content'
+        ? `minmax(${col.getSize()}px, 1fr)`
+        : `${col.getSize()}px`,
     )
     .join(' ');
 
@@ -446,80 +575,166 @@ export function EnterpriseQuestionGrid({
     table.getRowModel().rows.map((r) => [r.original.rowIndex, r]),
   );
 
+  const displayStart =
+    totalMatched === 0
+      ? 0
+      : isScaledMode
+        ? scaledFirstIdx + 1
+        : (virtualItems[0]?.index ?? 0) + 1;
+  const displayEnd =
+    totalMatched === 0
+      ? 0
+      : isScaledMode
+        ? Math.min(totalMatched, scaledFirstIdx + scaledVisibleCount)
+        : Math.min(
+            totalMatched,
+            (virtualItems[virtualItems.length - 1]?.index ?? 0) + 1,
+          );
+
   return (
-    <div
-      ref={scrollContainerRef}
-      className={`virtual-scroll-container virtual-scroll-container--${density}`}
-      role="region"
-      aria-label="Bảng dữ liệu câu hỏi cuộn ảo"
-    >
-      <div className="virtual-grid-inner">
-        <div
-          className="virtual-header-row"
-          style={{ gridTemplateColumns }}
-          role="row"
-        >
-          {table.getHeaderGroups()[0]?.headers.map((header) => (
-            <div key={header.id} className="virtual-th" role="columnheader">
-              {header.isPlaceholder
-                ? null
-                : flexRender(
-                    header.column.columnDef.header,
-                    header.getContext(),
-                  )}
-            </div>
-          ))}
-        </div>
-
-        {totalMatched === 0 ? (
-          <div className="virtual-empty">{emptyMessage}</div>
-        ) : (
+    <div>
+      <div
+        ref={scrollContainerRef}
+        onScroll={handleScaledContainerScroll}
+        className={`virtual-scroll-container virtual-scroll-container--${density}`}
+        role="region"
+        aria-label="Bảng dữ liệu câu hỏi cuộn ảo"
+      >
+        <div className="virtual-grid-inner">
           <div
-            className="virtual-body"
-            style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+            className="virtual-header-row"
+            style={{ gridTemplateColumns }}
+            role="row"
           >
-            {virtualItems.map((virtualRow) => {
-              const targetRowIndex = matchedIndices[virtualRow.index];
-              const row = rowsById.get(targetRowIndex);
-
-              return (
-                <div
-                  key={virtualRow.key}
-                  className={`virtual-row${
-                    row && selectedMap[row.original.rowIndex]
-                      ? ' table-row--selected'
-                      : ''
-                  }`}
-                  style={{
-                    gridTemplateColumns,
-                    height: `${virtualRow.size}px`,
-                    transform: `translateY(${virtualRow.start}px)`,
-                  }}
-                  role="row"
-                  onClick={() => {
-                    if (row) {
-                      onOpenDetail(row.original);
-                    }
-                  }}
-                >
-                  {row ? (
-                    row.getVisibleCells().map((cell) => (
-                      <div key={cell.id} className="virtual-td" role="cell">
-                        {flexRender(
-                          cell.column.columnDef.cell,
-                          cell.getContext(),
-                        )}
-                      </div>
-                    ))
-                  ) : (
-                    <div className="virtual-loading-cell">
-                      Đang tải dòng #{virtualRow.index + 1}...
-                    </div>
-                  )}
-                </div>
-              );
-            })}
+            {table.getHeaderGroups()[0]?.headers.map((header) => (
+              <div key={header.id} className="virtual-th" role="columnheader">
+                {header.isPlaceholder
+                  ? null
+                  : flexRender(
+                      header.column.columnDef.header,
+                      header.getContext(),
+                    )}
+              </div>
+            ))}
           </div>
+
+          {totalMatched === 0 ? (
+            <div className="virtual-empty">{emptyMessage}</div>
+          ) : isScaledMode ? (
+            <div
+              className="virtual-body-scaled"
+              style={{ height: `${MAX_SCROLL_HEIGHT_PX}px` }}
+            >
+              <div
+                className="virtual-sticky-viewport"
+                style={{ height: `${viewportHeight}px` }}
+              >
+                {Array.from({ length: scaledVisibleCount }, (_, offset) => {
+                  const logicalIdx = scaledFirstIdx + offset;
+                  const targetRowIndex = matchedIndices[logicalIdx];
+                  const row = rowsById.get(targetRowIndex);
+                  const yPos = offset * rowHeight - scaledSubOffset;
+
+                  return (
+                    <div
+                      key={logicalIdx}
+                      className={`virtual-row${
+                        row && selectedMap[row.original.rowIndex]
+                          ? ' table-row--selected'
+                          : ''
+                      }`}
+                      style={{
+                        gridTemplateColumns,
+                        height: `${rowHeight}px`,
+                        transform: `translateY(${yPos}px)`,
+                      }}
+                      role="row"
+                      onClick={() => {
+                        if (row) {
+                          onOpenDetail(row.original);
+                        }
+                      }}
+                    >
+                      {row ? (
+                        row.getVisibleCells().map((cell) => (
+                          <div key={cell.id} className="virtual-td" role="cell">
+                            {flexRender(
+                              cell.column.columnDef.cell,
+                              cell.getContext(),
+                            )}
+                          </div>
+                        ))
+                      ) : (
+                        <div className="virtual-loading-cell">
+                          Đang tải dòng #{formatNumber(logicalIdx + 1)}...
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div
+              className="virtual-body"
+              style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
+            >
+              {virtualItems.map((virtualRow) => {
+                const targetRowIndex = matchedIndices[virtualRow.index];
+                const row = rowsById.get(targetRowIndex);
+
+                return (
+                  <div
+                    key={virtualRow.key}
+                    className={`virtual-row${
+                      row && selectedMap[row.original.rowIndex]
+                        ? ' table-row--selected'
+                        : ''
+                    }`}
+                    style={{
+                      gridTemplateColumns,
+                      height: `${virtualRow.size}px`,
+                      transform: `translateY(${virtualRow.start}px)`,
+                    }}
+                    role="row"
+                    onClick={() => {
+                      if (row) {
+                        onOpenDetail(row.original);
+                      }
+                    }}
+                  >
+                    {row ? (
+                      row.getVisibleCells().map((cell) => (
+                        <div key={cell.id} className="virtual-td" role="cell">
+                          {flexRender(
+                            cell.column.columnDef.cell,
+                            cell.getContext(),
+                          )}
+                        </div>
+                      ))
+                    ) : (
+                      <div className="virtual-loading-cell">
+                        Đang tải dòng #{formatNumber(virtualRow.index + 1)}...
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <div className="virtual-status-strip">
+        <span>
+          Khung nhìn: <strong>{formatNumber(displayStart)}</strong>–
+          <strong>{formatNumber(displayEnd)}</strong> /{' '}
+          <strong>{formatNumber(totalMatched)}</strong> câu hỏi
+        </span>
+        {isScaledMode && (
+          <span className="scaled-badge">
+            Scaled Virtual Scroll đang bật (vượt giới hạn 33.5M px DOM của trình duyệt)
+          </span>
         )}
       </div>
     </div>
