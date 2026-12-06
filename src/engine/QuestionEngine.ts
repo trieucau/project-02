@@ -1113,6 +1113,52 @@ export class QuestionEngine {
       .map((idx) => this.hydrateRow(idx));
   }
 
+  private resolveMetaIndices(input: QuestionMutationInput) {
+    return {
+      sIdx: SUBJECT_OPTIONS.indexOf(input.subject),
+      gIdx: GRADE_OPTIONS.indexOf(input.gradeLevel),
+      bIdx: BLOOM_OPTIONS.indexOf(input.bloomLevel),
+      dIdx: DIFFICULTY_OPTIONS.indexOf(input.difficulty),
+      tIdx: QUESTION_TYPE_OPTIONS.indexOf(input.questionType),
+      stIdx: STATUS_OPTIONS.indexOf(input.status),
+    };
+  }
+
+  private buildCustomRecord(
+    id: string,
+    code: string,
+    version: number,
+    reviewer: string,
+    updatedAt: string,
+    input: QuestionMutationInput,
+    attachments: NonNullable<QuestionMutationInput['attachments']>,
+  ): CustomQuestionRecord {
+    const attachmentAltText = [
+      ...attachments.map((a) => a.alt),
+      ...input.options.map((o) => o.attachment?.alt ?? ''),
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    return {
+      id,
+      code,
+      version,
+      content: input.content.trim(),
+      options: input.options,
+      explanation: input.explanation.trim(),
+      topic: input.topic.trim(),
+      tags: input.tags,
+      author: input.author.trim(),
+      reviewer,
+      updatedAt,
+      attachments,
+      searchNormalized: normalizeVietnamese(
+        `${id} ${code} ${stripHtmlToText(input.content)} ${input.topic} ${stripHtmlToText(input.explanation)} ${input.tags.join(' ')} ${input.author} ${attachmentAltText}`,
+      ),
+    };
+  }
+
   public addQuestion(
     input: QuestionMutationInput,
     initialVersion = 1,
@@ -1121,12 +1167,8 @@ export class QuestionEngine {
     this.ensureCapacity(rowIndex + 1);
     this.length += 1;
 
-    const sIdx = SUBJECT_OPTIONS.indexOf(input.subject);
-    const gIdx = GRADE_OPTIONS.indexOf(input.gradeLevel);
-    const bIdx = BLOOM_OPTIONS.indexOf(input.bloomLevel);
-    const dIdx = DIFFICULTY_OPTIONS.indexOf(input.difficulty);
-    const tIdx = QUESTION_TYPE_OPTIONS.indexOf(input.questionType);
-    const stIdx = STATUS_OPTIONS.indexOf(input.status);
+    const { sIdx, gIdx, bIdx, dIdx, tIdx, stIdx } =
+      this.resolveMetaIndices(input);
     const todayIso = getTodayIsoDate();
     const todayDays = isoDateToEpochDays(todayIso);
 
@@ -1166,30 +1208,18 @@ export class QuestionEngine {
     const id = `Q${numStr}`;
     const code = `${SUBJECT_CODES[input.subject]}-${gradeNum}-${numStr}`;
 
-    const attachmentAltText = [
-      ...attachments.map((a) => a.alt),
-      ...input.options.map((o) => o.attachment?.alt ?? ''),
-    ]
-      .filter(Boolean)
-      .join(' ');
-
-    this.customRecords.set(rowIndex, {
-      id,
-      code,
-      version: initialVersion,
-      content: input.content.trim(),
-      options: input.options,
-      explanation: input.explanation.trim(),
-      topic: input.topic.trim(),
-      tags: input.tags,
-      author: input.author.trim(),
-      reviewer: REVIEWERS[0],
-      updatedAt: todayIso,
-      attachments,
-      searchNormalized: normalizeVietnamese(
-        `${id} ${code} ${stripHtmlToText(input.content)} ${input.topic} ${stripHtmlToText(input.explanation)} ${input.tags.join(' ')} ${input.author} ${attachmentAltText}`,
+    this.customRecords.set(
+      rowIndex,
+      this.buildCustomRecord(
+        id,
+        code,
+        initialVersion,
+        REVIEWERS[0],
+        todayIso,
+        input,
+        attachments,
       ),
-    });
+    );
 
     return this.hydrateRow(rowIndex);
   }
@@ -1203,12 +1233,8 @@ export class QuestionEngine {
     clearBit(this.subjectBits[this.getSubjectIdx(rowIndex)], rowIndex);
     clearBit(this.statusBits[this.getStatusIdx(rowIndex)], rowIndex);
 
-    const sIdx = SUBJECT_OPTIONS.indexOf(input.subject);
-    const gIdx = GRADE_OPTIONS.indexOf(input.gradeLevel);
-    const bIdx = BLOOM_OPTIONS.indexOf(input.bloomLevel);
-    const dIdx = DIFFICULTY_OPTIONS.indexOf(input.difficulty);
-    const tIdx = QUESTION_TYPE_OPTIONS.indexOf(input.questionType);
-    const stIdx = STATUS_OPTIONS.indexOf(input.status);
+    const { sIdx, gIdx, bIdx, dIdx, tIdx, stIdx } =
+      this.resolveMetaIndices(input);
     const todayIso = getTodayIsoDate();
 
     const attachments = input.attachments ?? existing.attachments ?? [];
@@ -1241,30 +1267,18 @@ export class QuestionEngine {
     setBit(this.subjectBits[sIdx], rowIndex);
     setBit(this.statusBits[stIdx], rowIndex);
 
-    const attachmentAltText = [
-      ...attachments.map((a) => a.alt),
-      ...input.options.map((o) => o.attachment?.alt ?? ''),
-    ]
-      .filter(Boolean)
-      .join(' ');
-
-    this.customRecords.set(rowIndex, {
-      id: existing.id,
-      code: existing.code,
-      version: existing.version,
-      content: input.content.trim(),
-      options: input.options,
-      explanation: input.explanation.trim(),
-      topic: input.topic.trim(),
-      tags: input.tags,
-      author: input.author.trim(),
-      reviewer: existing.reviewer,
-      updatedAt: todayIso,
-      attachments,
-      searchNormalized: normalizeVietnamese(
-        `${existing.id} ${existing.code} ${stripHtmlToText(input.content)} ${input.topic} ${stripHtmlToText(input.explanation)} ${input.tags.join(' ')} ${input.author} ${attachmentAltText}`,
+    this.customRecords.set(
+      rowIndex,
+      this.buildCustomRecord(
+        existing.id,
+        existing.code,
+        existing.version,
+        existing.reviewer,
+        todayIso,
+        input,
+        attachments,
       ),
-    });
+    );
 
     return this.hydrateRow(rowIndex);
   }

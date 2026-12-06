@@ -1,3 +1,4 @@
+import type { Row } from '@tanstack/react-table';
 import {
   createColumnHelper,
   flexRender,
@@ -49,22 +50,84 @@ interface EnterpriseQuestionGridProps {
 
 const columnHelper = createColumnHelper<Question>();
 
-function SortIcon({
+function SortableHeader({
+  label,
   field,
   activeField,
   direction,
+  onToggleSort,
 }: {
+  label: string;
   field: QuestionSortField;
   activeField: QuestionSortField;
   direction: SortDirection;
+  onToggleSort: (field: QuestionSortField) => void;
 }) {
-  if (field !== activeField) {
-    return <ArrowUpDown size={13} className="sort-icon sort-icon--idle" />;
-  }
-  return direction === 'asc' ? (
-    <ArrowUp size={13} className="sort-icon sort-icon--active" />
-  ) : (
-    <ArrowDown size={13} className="sort-icon sort-icon--active" />
+  const icon =
+    field !== activeField ? (
+      <ArrowUpDown size={13} className="sort-icon sort-icon--idle" />
+    ) : direction === 'asc' ? (
+      <ArrowUp size={13} className="sort-icon sort-icon--active" />
+    ) : (
+      <ArrowDown size={13} className="sort-icon sort-icon--active" />
+    );
+
+  return (
+    <button
+      type="button"
+      className="sort-header-btn"
+      onClick={() => onToggleSort(field)}
+    >
+      <span>{label}</span>
+      {icon}
+    </button>
+  );
+}
+
+function VirtualGridRow({
+  row,
+  logicalIndex,
+  gridTemplateColumns,
+  heightPx,
+  translateYPx,
+  isSelected,
+  onOpenDetail,
+}: {
+  row: Row<Question> | undefined;
+  logicalIndex: number;
+  gridTemplateColumns: string;
+  heightPx: number;
+  translateYPx: number;
+  isSelected: boolean;
+  onOpenDetail: (question: Question) => void;
+}) {
+  return (
+    <div
+      className={`virtual-row${isSelected ? ' table-row--selected' : ''}`}
+      style={{
+        gridTemplateColumns,
+        height: `${heightPx}px`,
+        transform: `translateY(${translateYPx}px)`,
+      }}
+      role="row"
+      onClick={() => {
+        if (row) {
+          onOpenDetail(row.original);
+        }
+      }}
+    >
+      {row ? (
+        row.getVisibleCells().map((cell) => (
+          <div key={cell.id} className="virtual-td" role="cell">
+            {flexRender(cell.column.columnDef.cell, cell.getContext())}
+          </div>
+        ))
+      ) : (
+        <div className="virtual-loading-cell">
+          Đang tải dòng #{formatNumber(logicalIndex + 1)}...
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -264,18 +327,13 @@ export function EnterpriseQuestionGrid({
         id: 'id',
         size: 120,
         header: () => (
-          <button
-            type="button"
-            className="sort-header-btn"
-            onClick={() => onToggleSort('rowIndex')}
-          >
-            <span>ID</span>
-            <SortIcon
-              field="rowIndex"
-              activeField={sortField}
-              direction={sortDirection}
-            />
-          </button>
+          <SortableHeader
+            label="ID"
+            field="rowIndex"
+            activeField={sortField}
+            direction={sortDirection}
+            onToggleSort={onToggleSort}
+          />
         ),
         cell: (info) => (
           <div className="cell-id-group">
@@ -354,18 +412,13 @@ export function EnterpriseQuestionGrid({
         id: 'bloomLevel',
         size: 130,
         header: () => (
-          <button
-            type="button"
-            className="sort-header-btn"
-            onClick={() => onToggleSort('bloomLevel')}
-          >
-            <span>Bloom</span>
-            <SortIcon
-              field="bloomLevel"
-              activeField={sortField}
-              direction={sortDirection}
-            />
-          </button>
+          <SortableHeader
+            label="Bloom"
+            field="bloomLevel"
+            activeField={sortField}
+            direction={sortDirection}
+            onToggleSort={onToggleSort}
+          />
         ),
         cell: (info) => <BloomBadge level={info.getValue()} />,
       }),
@@ -373,18 +426,13 @@ export function EnterpriseQuestionGrid({
         id: 'difficulty',
         size: 115,
         header: () => (
-          <button
-            type="button"
-            className="sort-header-btn"
-            onClick={() => onToggleSort('difficulty')}
-          >
-            <span>Độ khó</span>
-            <SortIcon
-              field="difficulty"
-              activeField={sortField}
-              direction={sortDirection}
-            />
-          </button>
+          <SortableHeader
+            label="Độ khó"
+            field="difficulty"
+            activeField={sortField}
+            direction={sortDirection}
+            onToggleSort={onToggleSort}
+          />
         ),
         cell: (info) => <DifficultyBadge level={info.getValue()} />,
       }),
@@ -392,18 +440,13 @@ export function EnterpriseQuestionGrid({
         id: 'correctRate',
         size: 110,
         header: () => (
-          <button
-            type="button"
-            className="sort-header-btn"
-            onClick={() => onToggleSort('correctRate')}
-          >
-            <span>Tỷ lệ đúng</span>
-            <SortIcon
-              field="correctRate"
-              activeField={sortField}
-              direction={sortDirection}
-            />
-          </button>
+          <SortableHeader
+            label="Tỷ lệ đúng"
+            field="correctRate"
+            activeField={sortField}
+            direction={sortDirection}
+            onToggleSort={onToggleSort}
+          />
         ),
         cell: (info) => (
           <span className="cell-num">{info.getValue()}%</span>
@@ -413,18 +456,13 @@ export function EnterpriseQuestionGrid({
         id: 'usageCount',
         size: 105,
         header: () => (
-          <button
-            type="button"
-            className="sort-header-btn"
-            onClick={() => onToggleSort('usageCount')}
-          >
-            <span>Lượt dùng</span>
-            <SortIcon
-              field="usageCount"
-              activeField={sortField}
-              direction={sortDirection}
-            />
-          </button>
+          <SortableHeader
+            label="Lượt dùng"
+            field="usageCount"
+            activeField={sortField}
+            direction={sortDirection}
+            onToggleSort={onToggleSort}
+          />
         ),
         cell: (info) => (
           <span className="cell-num">{info.getValue()}</span>
@@ -434,18 +472,13 @@ export function EnterpriseQuestionGrid({
         id: 'createdAt',
         size: 115,
         header: () => (
-          <button
-            type="button"
-            className="sort-header-btn"
-            onClick={() => onToggleSort('createdAt')}
-          >
-            <span>Ngày tạo</span>
-            <SortIcon
-              field="createdAt"
-              activeField={sortField}
-              direction={sortDirection}
-            />
-          </button>
+          <SortableHeader
+            label="Ngày tạo"
+            field="createdAt"
+            activeField={sortField}
+            direction={sortDirection}
+            onToggleSort={onToggleSort}
+          />
         ),
         cell: (info) => (
           <span className="cell-date">{formatDate(info.getValue())}</span>
@@ -648,43 +681,18 @@ export function EnterpriseQuestionGrid({
                 {Array.from({ length: scaledVisibleCount }, (_, offset) => {
                   const logicalIdx = scaledFirstIdx + offset;
                   const row = rowsByLogicalPos.get(logicalIdx);
-                  const yPos = offset * rowHeight - scaledSubOffset;
 
                   return (
-                    <div
+                    <VirtualGridRow
                       key={logicalIdx}
-                      className={`virtual-row${
-                        row && selectedMap[row.original.rowIndex]
-                          ? ' table-row--selected'
-                          : ''
-                      }`}
-                      style={{
-                        gridTemplateColumns,
-                        height: `${rowHeight}px`,
-                        transform: `translateY(${yPos}px)`,
-                      }}
-                      role="row"
-                      onClick={() => {
-                        if (row) {
-                          onOpenDetail(row.original);
-                        }
-                      }}
-                    >
-                      {row ? (
-                        row.getVisibleCells().map((cell) => (
-                          <div key={cell.id} className="virtual-td" role="cell">
-                            {flexRender(
-                              cell.column.columnDef.cell,
-                              cell.getContext(),
-                            )}
-                          </div>
-                        ))
-                      ) : (
-                        <div className="virtual-loading-cell">
-                          Đang tải dòng #{formatNumber(logicalIdx + 1)}...
-                        </div>
-                      )}
-                    </div>
+                      row={row}
+                      logicalIndex={logicalIdx}
+                      gridTemplateColumns={gridTemplateColumns}
+                      heightPx={rowHeight}
+                      translateYPx={offset * rowHeight - scaledSubOffset}
+                      isSelected={Boolean(row && selectedMap[row.original.rowIndex])}
+                      onOpenDetail={onOpenDetail}
+                    />
                   );
                 })}
               </div>
@@ -698,40 +706,16 @@ export function EnterpriseQuestionGrid({
                 const row = rowsByLogicalPos.get(virtualRow.index);
 
                 return (
-                  <div
+                  <VirtualGridRow
                     key={virtualRow.key}
-                    className={`virtual-row${
-                      row && selectedMap[row.original.rowIndex]
-                        ? ' table-row--selected'
-                        : ''
-                    }`}
-                    style={{
-                      gridTemplateColumns,
-                      height: `${virtualRow.size}px`,
-                      transform: `translateY(${virtualRow.start}px)`,
-                    }}
-                    role="row"
-                    onClick={() => {
-                      if (row) {
-                        onOpenDetail(row.original);
-                      }
-                    }}
-                  >
-                    {row ? (
-                      row.getVisibleCells().map((cell) => (
-                        <div key={cell.id} className="virtual-td" role="cell">
-                          {flexRender(
-                            cell.column.columnDef.cell,
-                            cell.getContext(),
-                          )}
-                        </div>
-                      ))
-                    ) : (
-                      <div className="virtual-loading-cell">
-                        Đang tải dòng #{formatNumber(virtualRow.index + 1)}...
-                      </div>
-                    )}
-                  </div>
+                    row={row}
+                    logicalIndex={virtualRow.index}
+                    gridTemplateColumns={gridTemplateColumns}
+                    heightPx={virtualRow.size}
+                    translateYPx={virtualRow.start}
+                    isSelected={Boolean(row && selectedMap[row.original.rowIndex])}
+                    onOpenDetail={onOpenDetail}
+                  />
                 );
               })}
             </div>

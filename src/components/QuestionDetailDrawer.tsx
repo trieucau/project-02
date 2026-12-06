@@ -6,26 +6,20 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { QUESTION_TYPE_CONFIG } from '../constants/question';
-import {
-  commitDraftAttachments,
-  revokeDraftPreviews,
-} from '../services/mediaStorage';
 import type {
-  BloomLevel,
-  DifficultyLevel,
-  DraftQuestionAttachment,
-  GradeLevel,
   Question,
   QuestionAttachment,
   QuestionFormErrors,
   QuestionFormValues,
   QuestionMutationInput,
-  QuestionOption,
-  QuestionStatus,
-  QuestionSubject,
-  QuestionType,
 } from '../types/question';
 import { formatDate, formatDuration } from '../utils/format';
+import {
+  buildQuestionMutationInput,
+  clearFormFieldError,
+  questionToFormValues,
+  revokeFormDraftPreviews,
+} from '../utils/questionForm';
 import { hasValidationErrors, validateQuestionForm } from '../utils/validation';
 import {
   BloomBadge,
@@ -44,47 +38,6 @@ interface QuestionDetailDrawerProps {
   onUpdate: (rowIndex: number, input: QuestionMutationInput) => void;
   onCloneVersion: (rowIndex: number) => void;
   onDelete: (rowIndex: number) => void;
-}
-
-function toFormValues(q: Question): QuestionFormValues {
-  const defaultOptions = ['A', 'B', 'C', 'D'].map((label, idx) => {
-    const existing = q.options[idx];
-    return existing
-      ? {
-          ...existing,
-          draftAttachment: existing.attachment
-            ? {
-                attachment: existing.attachment,
-                previewUrl: existing.attachment.url ?? '',
-              }
-            : undefined,
-        }
-      : { label, text: '', isCorrect: false };
-  });
-
-  const draftAttachments: DraftQuestionAttachment[] = (q.attachments ?? []).map(
-    (att) => ({
-      attachment: att,
-      previewUrl: att.url ?? '',
-    }),
-  );
-
-  return {
-    content: q.content,
-    questionType: q.questionType,
-    subject: q.subject,
-    gradeLevel: q.gradeLevel,
-    topic: q.topic,
-    bloomLevel: q.bloomLevel,
-    difficulty: q.difficulty,
-    status: q.status,
-    tagsText: q.tags.join(', '),
-    options: defaultOptions,
-    explanation: q.explanation,
-    estimatedSeconds: String(q.estimatedSeconds),
-    author: q.author,
-    draftAttachments,
-  };
 }
 
 export function QuestionDetailDrawer({
@@ -110,7 +63,7 @@ export function QuestionDetailDrawer({
     }
     setIsEditing(false);
     setConfirmDelete(false);
-    setValues(toFormValues(question));
+    setValues(questionToFormValues(question));
     setErrors({});
     setIsSaving(false);
     setLightboxItem(null);
@@ -135,23 +88,11 @@ export function QuestionDetailDrawer({
     value: QuestionFormValues[K],
   ) => {
     setValues((prev) => (prev ? { ...prev, [field]: value } : prev));
-    setErrors((prev) => {
-      const errKey = field as keyof QuestionFormErrors;
-      if (!prev[errKey]) {
-        return prev;
-      }
-      const next = { ...prev };
-      delete next[errKey];
-      return next;
-    });
+    setErrors((prev) => clearFormFieldError(prev, field));
   };
 
   const cleanupEditDrafts = () => {
-    revokeDraftPreviews(values.draftAttachments);
-    const optDrafts = values.options
-      .map((o) => o.draftAttachment)
-      .filter((d): d is NonNullable<typeof d> => Boolean(d));
-    revokeDraftPreviews(optDrafts);
+    revokeFormDraftPreviews(values);
   };
 
   const handleSaveEdit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -164,53 +105,8 @@ export function QuestionDetailDrawer({
 
     setIsSaving(true);
     try {
-      const committedAttachments = await commitDraftAttachments(
-        values.draftAttachments,
-      );
-
-      const isChoiceType =
-        values.questionType === 'single_choice' ||
-        values.questionType === 'multiple_choice';
-
-      const finalOptions: QuestionOption[] = [];
-      if (isChoiceType) {
-        for (const opt of values.options) {
-          if (opt.text.trim().length === 0 && !opt.draftAttachment) {
-            continue;
-          }
-          let committedOptImg = opt.attachment;
-          if (opt.draftAttachment?.pendingBlob) {
-            const [saved] = await commitDraftAttachments([opt.draftAttachment]);
-            committedOptImg = saved;
-          }
-          finalOptions.push({
-            label: opt.label,
-            text: opt.text,
-            isCorrect: opt.isCorrect,
-            attachment: committedOptImg,
-          });
-        }
-      }
-
-      onUpdate(question.rowIndex, {
-        content: values.content.trim(),
-        questionType: values.questionType as QuestionType,
-        subject: values.subject as QuestionSubject,
-        gradeLevel: values.gradeLevel as GradeLevel,
-        topic: values.topic.trim(),
-        bloomLevel: values.bloomLevel as BloomLevel,
-        difficulty: values.difficulty as DifficultyLevel,
-        status: values.status as QuestionStatus,
-        tags: values.tagsText
-          .split(',')
-          .map((t) => t.trim())
-          .filter(Boolean),
-        options: finalOptions,
-        explanation: values.explanation.trim(),
-        estimatedSeconds: Number(values.estimatedSeconds),
-        author: values.author.trim(),
-        attachments: committedAttachments,
-      });
+      const payload = await buildQuestionMutationInput(values);
+      onUpdate(question.rowIndex, payload);
       cleanupEditDrafts();
       onClose();
     } finally {
@@ -292,7 +188,7 @@ export function QuestionDetailDrawer({
                 disabled={isSaving}
                 onClick={() => {
                   cleanupEditDrafts();
-                  setValues(toFormValues(question));
+                  setValues(questionToFormValues(question));
                   setErrors({});
                   setIsEditing(false);
                 }}

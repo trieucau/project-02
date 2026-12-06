@@ -49,6 +49,59 @@ interface QuestionFormFieldsProps {
 
 const OPTION_LABELS = ['A', 'B', 'C', 'D', 'E', 'F'];
 
+interface SelectOptionItem {
+  value: string;
+  label: string;
+}
+
+interface FormSelectFieldProps {
+  id: string;
+  label: string;
+  value: string;
+  placeholder: string;
+  options: SelectOptionItem[];
+  error?: string;
+  onChange: (value: string) => void;
+}
+
+function FormSelectField({
+  id,
+  label,
+  value,
+  placeholder,
+  options,
+  error,
+  onChange,
+}: FormSelectFieldProps) {
+  return (
+    <div className="form-field">
+      <label htmlFor={id} className="field-label">
+        {label} <span className="required-mark">*</span>
+      </label>
+      <select
+        id={id}
+        className={`control-select${error ? ' control-invalid' : ''}`}
+        value={value}
+        aria-required="true"
+        aria-invalid={Boolean(error)}
+        onChange={(e) => onChange(e.target.value)}
+      >
+        <option value="">{placeholder}</option>
+        {options.map((opt) => (
+          <option key={opt.value} value={opt.value}>
+            {opt.label}
+          </option>
+        ))}
+      </select>
+      {error && (
+        <p className="field-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function QuestionFormFields({
   idPrefix,
   values,
@@ -229,91 +282,40 @@ export function QuestionFormFields({
       />
 
       <div className="form-row">
-        <div className="form-field">
-          <label htmlFor={`${idPrefix}-subject`} className="field-label">
-            Môn học <span className="required-mark">*</span>
-          </label>
-          <select
-            id={`${idPrefix}-subject`}
-            className={`control-select${errors.subject ? ' control-invalid' : ''}`}
-            value={values.subject}
-            aria-required="true"
-            aria-invalid={Boolean(errors.subject)}
-            onChange={(e) =>
-              onUpdateField('subject', e.target.value as QuestionSubject | '')
-            }
-          >
-            <option value="">-- Chọn môn học --</option>
-            {SUBJECT_OPTIONS.map((subj) => (
-              <option key={subj} value={subj}>
-                {subj}
-              </option>
-            ))}
-          </select>
-          {errors.subject && (
-            <p className="field-error" role="alert">
-              {errors.subject}
-            </p>
-          )}
-        </div>
+        <FormSelectField
+          id={`${idPrefix}-subject`}
+          label="Môn học"
+          value={values.subject}
+          placeholder="-- Chọn môn học --"
+          options={SUBJECT_OPTIONS.map((s) => ({ value: s, label: s }))}
+          error={errors.subject}
+          onChange={(v) => onUpdateField('subject', v as QuestionSubject | '')}
+        />
 
-        <div className="form-field">
-          <label htmlFor={`${idPrefix}-grade`} className="field-label">
-            Khối lớp <span className="required-mark">*</span>
-          </label>
-          <select
-            id={`${idPrefix}-grade`}
-            className={`control-select${errors.gradeLevel ? ' control-invalid' : ''}`}
-            value={values.gradeLevel}
-            aria-required="true"
-            aria-invalid={Boolean(errors.gradeLevel)}
-            onChange={(e) =>
-              onUpdateField('gradeLevel', e.target.value as GradeLevel | '')
-            }
-          >
-            <option value="">-- Chọn khối lớp --</option>
-            {GRADE_OPTIONS.map((g) => (
-              <option key={g} value={g}>
-                {g}
-              </option>
-            ))}
-          </select>
-          {errors.gradeLevel && (
-            <p className="field-error" role="alert">
-              {errors.gradeLevel}
-            </p>
-          )}
-        </div>
+        <FormSelectField
+          id={`${idPrefix}-grade`}
+          label="Khối lớp"
+          value={values.gradeLevel}
+          placeholder="-- Chọn khối lớp --"
+          options={GRADE_OPTIONS.map((g) => ({ value: g, label: g }))}
+          error={errors.gradeLevel}
+          onChange={(v) => onUpdateField('gradeLevel', v as GradeLevel | '')}
+        />
       </div>
 
       <div className="form-row">
-        <div className="form-field">
-          <label htmlFor={`${idPrefix}-type`} className="field-label">
-            Loại câu hỏi <span className="required-mark">*</span>
-          </label>
-          <select
-            id={`${idPrefix}-type`}
-            className={`control-select${errors.questionType ? ' control-invalid' : ''}`}
-            value={values.questionType}
-            aria-required="true"
-            aria-invalid={Boolean(errors.questionType)}
-            onChange={(e) =>
-              onUpdateField('questionType', e.target.value as QuestionType | '')
-            }
-          >
-            <option value="">-- Chọn loại --</option>
-            {QUESTION_TYPE_OPTIONS.map((t) => (
-              <option key={t} value={t}>
-                {QUESTION_TYPE_CONFIG[t].label}
-              </option>
-            ))}
-          </select>
-          {errors.questionType && (
-            <p className="field-error" role="alert">
-              {errors.questionType}
-            </p>
-          )}
-        </div>
+        <FormSelectField
+          id={`${idPrefix}-type`}
+          label="Loại câu hỏi"
+          value={values.questionType}
+          placeholder="-- Chọn loại --"
+          options={QUESTION_TYPE_OPTIONS.map((t) => ({
+            value: t,
+            label: QUESTION_TYPE_CONFIG[t].label,
+          }))}
+          error={errors.questionType}
+          onChange={(v) => onUpdateField('questionType', v as QuestionType | '')}
+        />
 
         <div className="form-field">
           <label htmlFor={`${idPrefix}-topic`} className="field-label">
@@ -344,92 +346,38 @@ export function QuestionFormFields({
       </div>
 
       <div className="form-row form-row--3">
-        <div className="form-field">
-          <label htmlFor={`${idPrefix}-bloom`} className="field-label">
-            Mức Bloom <span className="required-mark">*</span>
-          </label>
-          <select
-            id={`${idPrefix}-bloom`}
-            className={`control-select${errors.bloomLevel ? ' control-invalid' : ''}`}
-            value={values.bloomLevel}
-            aria-required="true"
-            aria-invalid={Boolean(errors.bloomLevel)}
-            onChange={(e) =>
-              onUpdateField('bloomLevel', e.target.value as BloomLevel | '')
-            }
-          >
-            <option value="">-- Chọn Bloom --</option>
-            {BLOOM_OPTIONS.map((b) => (
-              <option key={b} value={b}>
-                {b}
-              </option>
-            ))}
-          </select>
-          {errors.bloomLevel && (
-            <p className="field-error" role="alert">
-              {errors.bloomLevel}
-            </p>
-          )}
-        </div>
+        <FormSelectField
+          id={`${idPrefix}-bloom`}
+          label="Mức Bloom"
+          value={values.bloomLevel}
+          placeholder="-- Chọn Bloom --"
+          options={BLOOM_OPTIONS.map((b) => ({ value: b, label: b }))}
+          error={errors.bloomLevel}
+          onChange={(v) => onUpdateField('bloomLevel', v as BloomLevel | '')}
+        />
 
-        <div className="form-field">
-          <label htmlFor={`${idPrefix}-difficulty`} className="field-label">
-            Độ khó <span className="required-mark">*</span>
-          </label>
-          <select
-            id={`${idPrefix}-difficulty`}
-            className={`control-select${errors.difficulty ? ' control-invalid' : ''}`}
-            value={values.difficulty}
-            aria-required="true"
-            aria-invalid={Boolean(errors.difficulty)}
-            onChange={(e) =>
-              onUpdateField(
-                'difficulty',
-                e.target.value as DifficultyLevel | '',
-              )
-            }
-          >
-            <option value="">-- Chọn độ khó --</option>
-            {DIFFICULTY_OPTIONS.map((d) => (
-              <option key={d} value={d}>
-                {d}
-              </option>
-            ))}
-          </select>
-          {errors.difficulty && (
-            <p className="field-error" role="alert">
-              {errors.difficulty}
-            </p>
-          )}
-        </div>
+        <FormSelectField
+          id={`${idPrefix}-difficulty`}
+          label="Độ khó"
+          value={values.difficulty}
+          placeholder="-- Chọn độ khó --"
+          options={DIFFICULTY_OPTIONS.map((d) => ({ value: d, label: d }))}
+          error={errors.difficulty}
+          onChange={(v) => onUpdateField('difficulty', v as DifficultyLevel | '')}
+        />
 
-        <div className="form-field">
-          <label htmlFor={`${idPrefix}-status`} className="field-label">
-            Trạng thái <span className="required-mark">*</span>
-          </label>
-          <select
-            id={`${idPrefix}-status`}
-            className={`control-select${errors.status ? ' control-invalid' : ''}`}
-            value={values.status}
-            aria-required="true"
-            aria-invalid={Boolean(errors.status)}
-            onChange={(e) =>
-              onUpdateField('status', e.target.value as QuestionStatus | '')
-            }
-          >
-            <option value="">-- Chọn trạng thái --</option>
-            {STATUS_OPTIONS.map((st) => (
-              <option key={st} value={st}>
-                {STATUS_CONFIG[st].label}
-              </option>
-            ))}
-          </select>
-          {errors.status && (
-            <p className="field-error" role="alert">
-              {errors.status}
-            </p>
-          )}
-        </div>
+        <FormSelectField
+          id={`${idPrefix}-status`}
+          label="Trạng thái"
+          value={values.status}
+          placeholder="-- Chọn trạng thái --"
+          options={STATUS_OPTIONS.map((st) => ({
+            value: st,
+            label: STATUS_CONFIG[st].label,
+          }))}
+          error={errors.status}
+          onChange={(v) => onUpdateField('status', v as QuestionStatus | '')}
+        />
       </div>
 
       {showNonChoiceOptionsWarning && (

@@ -1,26 +1,21 @@
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import {
-  commitDraftAttachments,
-  revokeDraftPreviews,
-} from '../services/mediaStorage';
 import type {
-  BloomLevel,
-  DifficultyLevel,
-  GradeLevel,
   QuestionFormErrors,
   QuestionFormValues,
   QuestionMutationInput,
-  QuestionOption,
-  QuestionStatus,
-  QuestionSubject,
-  QuestionType,
 } from '../types/question';
 import {
   loadFromIndexedDB,
   removeFromIndexedDB,
   saveToIndexedDB,
 } from '../utils/draftStorage';
+import {
+  buildQuestionMutationInput,
+  clearFormFieldError,
+  createEmptyFormValues,
+  revokeFormDraftPreviews,
+} from '../utils/questionForm';
 import { hasValidationErrors, validateQuestionForm } from '../utils/validation';
 import { InlineAlert } from './InlineAlert';
 import { QuestionFormFields } from './QuestionFormFields';
@@ -32,30 +27,6 @@ interface QuestionFormDialogProps {
 }
 
 const DRAFT_KEY = 'new-question-draft';
-
-function createEmptyFormValues(): QuestionFormValues {
-  return {
-    content: '',
-    questionType: '',
-    subject: '',
-    gradeLevel: '',
-    topic: '',
-    bloomLevel: '',
-    difficulty: '',
-    status: '',
-    tagsText: '',
-    options: [
-      { label: 'A', text: '', isCorrect: false },
-      { label: 'B', text: '', isCorrect: false },
-      { label: 'C', text: '', isCorrect: false },
-      { label: 'D', text: '', isCorrect: false },
-    ],
-    explanation: '',
-    estimatedSeconds: '60',
-    author: 'Nguyễn Minh Anh',
-    draftAttachments: [],
-  };
-}
 
 export function QuestionFormDialog({
   isOpen,
@@ -120,15 +91,7 @@ export function QuestionFormDialog({
       });
       return next;
     });
-    setErrors((prev) => {
-      const errKey = field as keyof QuestionFormErrors;
-      if (!prev[errKey]) {
-        return prev;
-      }
-      const next = { ...prev };
-      delete next[errKey];
-      return next;
-    });
+    setErrors((prev) => clearFormFieldError(prev, field));
   };
 
   const handleRestoreDraft = async () => {
@@ -143,16 +106,8 @@ export function QuestionFormDialog({
     }
   };
 
-  const cleanupTempPreviews = () => {
-    revokeDraftPreviews(values.draftAttachments);
-    const optDrafts = values.options
-      .map((o) => o.draftAttachment)
-      .filter((d): d is NonNullable<typeof d> => Boolean(d));
-    revokeDraftPreviews(optDrafts);
-  };
-
   const handleCancel = () => {
-    cleanupTempPreviews();
+    revokeFormDraftPreviews(values);
     void removeFromIndexedDB(DRAFT_KEY);
     onClose();
   };
@@ -168,57 +123,9 @@ export function QuestionFormDialog({
 
     setIsSaving(true);
     try {
-      const committedAttachments = await commitDraftAttachments(
-        values.draftAttachments,
-      );
-
-      const isChoiceType =
-        values.questionType === 'single_choice' ||
-        values.questionType === 'multiple_choice';
-
-      const finalOptions: QuestionOption[] = [];
-      if (isChoiceType) {
-        for (const opt of values.options) {
-          if (opt.text.trim().length === 0 && !opt.draftAttachment) {
-            continue;
-          }
-          let committedOptImg = opt.attachment;
-          if (opt.draftAttachment) {
-            const [saved] = await commitDraftAttachments([opt.draftAttachment]);
-            committedOptImg = saved;
-          }
-          finalOptions.push({
-            label: opt.label,
-            text: opt.text,
-            isCorrect: opt.isCorrect,
-            attachment: committedOptImg,
-          });
-        }
-      }
-
-      const tags = values.tagsText
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean);
-
-      onSubmit({
-        content: values.content.trim(),
-        questionType: values.questionType as QuestionType,
-        subject: values.subject as QuestionSubject,
-        gradeLevel: values.gradeLevel as GradeLevel,
-        topic: values.topic.trim(),
-        bloomLevel: values.bloomLevel as BloomLevel,
-        difficulty: values.difficulty as DifficultyLevel,
-        status: values.status as QuestionStatus,
-        tags,
-        options: finalOptions,
-        explanation: values.explanation.trim(),
-        estimatedSeconds: Number(values.estimatedSeconds),
-        author: values.author.trim(),
-        attachments: committedAttachments,
-      });
-
-      cleanupTempPreviews();
+      const payload = await buildQuestionMutationInput(values);
+      onSubmit(payload);
+      revokeFormDraftPreviews(values);
       void removeFromIndexedDB(DRAFT_KEY);
       onClose();
     } finally {

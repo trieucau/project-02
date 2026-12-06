@@ -206,6 +206,68 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
     return requestIdRef.current;
   };
 
+  const syncFallbackQueryState = useCallback((engine: QuestionEngine) => {
+    const qRes = engine.query(
+      filtersRef.current,
+      sortFieldRef.current,
+      sortDirectionRef.current,
+    );
+    setMatchedCount(qRes.matchedRecords);
+    setQueryRevision((r) => r + 1);
+    setFacetCounts(qRes.facetCounts);
+    setTelemetry(qRes.telemetry);
+    return qRes.telemetry;
+  }, []);
+
+  const syncFallbackSelection = useCallback(
+    (engine: QuestionEngine, visibleIndices: number[]) => {
+      setSelectedMap(engine.getSelectedRowSet(visibleIndices));
+      const tel = engine.getTelemetry(0);
+      setTelemetry((prev) => ({
+        ...prev,
+        selectedCount: tel.selectedCount,
+        activeInUseSelectedCount: tel.activeInUseSelectedCount,
+      }));
+    },
+    [],
+  );
+
+  const finishFallbackMutation = useCallback(
+    (
+      engine: QuestionEngine,
+      params: {
+        requestId: number;
+        action: (WorkerResponse & { type: 'MUTATION_DONE' })['action'];
+        affectedCount: number;
+        question?: Question;
+        matchesActiveFilters?: boolean;
+        markMutated?: boolean;
+        clearSelection?: boolean;
+      },
+    ) => {
+      if (params.markMutated && params.affectedCount > 0) {
+        setHasCustomMutations(true);
+      }
+      const nextTelemetry = syncFallbackQueryState(engine);
+      if (params.clearSelection) {
+        setSelectedMap({});
+      }
+      const nextToast = buildMutationToast({
+        type: 'MUTATION_DONE',
+        requestId: params.requestId,
+        action: params.action,
+        affectedCount: params.affectedCount,
+        question: params.question,
+        matchesActiveFilters: params.matchesActiveFilters,
+        telemetry: nextTelemetry,
+      });
+      if (nextToast) {
+        showToast(nextToast);
+      }
+    },
+    [buildMutationToast, showToast, syncFallbackQueryState],
+  );
+
   const dispatchToEngine = useCallback(
     (req: WorkerRequest) => {
       if (workerRef.current) {
@@ -225,15 +287,7 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
             });
             setIsBuilding(false);
             setBuildProgress(100);
-            const qRes = engine.query(
-              filtersRef.current,
-              sortFieldRef.current,
-              sortDirectionRef.current,
-            );
-            setMatchedCount(qRes.matchedRecords);
-            setQueryRevision((r) => r + 1);
-            setFacetCounts(qRes.facetCounts);
-            setTelemetry(qRes.telemetry);
+            syncFallbackQueryState(engine);
             break;
           }
           case 'QUERY': {
@@ -262,174 +316,79 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
           }
           case 'ADD_QUESTION': {
             const created = engine.addQuestion(req.input);
-            setHasCustomMutations(true);
-            const matches = engine.matchesFilters(
-              created.rowIndex,
-              req.activeFilters,
-            );
-            const qRes = engine.query(
-              filtersRef.current,
-              sortFieldRef.current,
-              sortDirectionRef.current,
-            );
-            setMatchedCount(qRes.matchedRecords);
-            setQueryRevision((r) => r + 1);
-            setFacetCounts(qRes.facetCounts);
-            setTelemetry(qRes.telemetry);
-            const nextToast = buildMutationToast({
-              type: 'MUTATION_DONE',
+            finishFallbackMutation(engine, {
               requestId: req.requestId,
               action: 'add',
               affectedCount: 1,
               question: created,
-              matchesActiveFilters: matches,
-              telemetry: qRes.telemetry,
+              matchesActiveFilters: engine.matchesFilters(
+                created.rowIndex,
+                req.activeFilters,
+              ),
+              markMutated: true,
             });
-            if (nextToast) {
-              showToast(nextToast);
-            }
             break;
           }
           case 'UPDATE_QUESTION': {
             const updated = engine.updateQuestion(req.rowIndex, req.input);
-            setHasCustomMutations(true);
-            const matches = engine.matchesFilters(
-              updated.rowIndex,
-              req.activeFilters,
-            );
-            const qRes = engine.query(
-              filtersRef.current,
-              sortFieldRef.current,
-              sortDirectionRef.current,
-            );
-            setMatchedCount(qRes.matchedRecords);
-            setQueryRevision((r) => r + 1);
-            setFacetCounts(qRes.facetCounts);
-            setTelemetry(qRes.telemetry);
-            const nextToast = buildMutationToast({
-              type: 'MUTATION_DONE',
+            finishFallbackMutation(engine, {
               requestId: req.requestId,
               action: 'update',
               affectedCount: 1,
               question: updated,
-              matchesActiveFilters: matches,
-              telemetry: qRes.telemetry,
+              matchesActiveFilters: engine.matchesFilters(
+                updated.rowIndex,
+                req.activeFilters,
+              ),
+              markMutated: true,
             });
-            if (nextToast) {
-              showToast(nextToast);
-            }
             break;
           }
           case 'CLONE_QUESTION': {
             const cloned = engine.cloneAsNewVersion(req.rowIndex);
-            setHasCustomMutations(true);
-            const matches = engine.matchesFilters(
-              cloned.rowIndex,
-              req.activeFilters,
-            );
-            const qRes = engine.query(
-              filtersRef.current,
-              sortFieldRef.current,
-              sortDirectionRef.current,
-            );
-            setMatchedCount(qRes.matchedRecords);
-            setQueryRevision((r) => r + 1);
-            setFacetCounts(qRes.facetCounts);
-            setTelemetry(qRes.telemetry);
-            const nextToast = buildMutationToast({
-              type: 'MUTATION_DONE',
+            finishFallbackMutation(engine, {
               requestId: req.requestId,
               action: 'clone',
               affectedCount: 1,
               question: cloned,
-              matchesActiveFilters: matches,
-              telemetry: qRes.telemetry,
+              matchesActiveFilters: engine.matchesFilters(
+                cloned.rowIndex,
+                req.activeFilters,
+              ),
+              markMutated: true,
             });
-            if (nextToast) {
-              showToast(nextToast);
-            }
             break;
           }
           case 'DELETE_ROWS': {
-            const count = engine.deleteRows(req.rowIndices);
-            if (count > 0) {
-              setHasCustomMutations(true);
-            }
-            const qRes = engine.query(
-              filtersRef.current,
-              sortFieldRef.current,
-              sortDirectionRef.current,
-            );
-            setMatchedCount(qRes.matchedRecords);
-            setQueryRevision((r) => r + 1);
-            setFacetCounts(qRes.facetCounts);
-            setTelemetry(qRes.telemetry);
-            const nextToast = buildMutationToast({
-              type: 'MUTATION_DONE',
+            finishFallbackMutation(engine, {
               requestId: req.requestId,
               action: 'delete',
-              affectedCount: count,
-              telemetry: qRes.telemetry,
+              affectedCount: engine.deleteRows(req.rowIndices),
+              markMutated: true,
             });
-            if (nextToast) {
-              showToast(nextToast);
-            }
             break;
           }
           case 'UNDO_DELETE': {
-            const count = engine.undoLastDelete();
-            const qRes = engine.query(
-              filtersRef.current,
-              sortFieldRef.current,
-              sortDirectionRef.current,
-            );
-            setMatchedCount(qRes.matchedRecords);
-            setQueryRevision((r) => r + 1);
-            setFacetCounts(qRes.facetCounts);
-            setTelemetry(qRes.telemetry);
-            const nextToast = buildMutationToast({
-              type: 'MUTATION_DONE',
+            finishFallbackMutation(engine, {
               requestId: req.requestId,
               action: 'undo',
-              affectedCount: count,
-              telemetry: qRes.telemetry,
+              affectedCount: engine.undoLastDelete(),
             });
-            if (nextToast) {
-              showToast(nextToast);
-            }
             break;
           }
           case 'TOGGLE_SELECT': {
             engine.toggleRowSelection(req.rowIndex);
-            setSelectedMap(engine.getSelectedRowSet(req.visibleIndices));
-            const tel = engine.getTelemetry(0);
-            setTelemetry((prev) => ({
-              ...prev,
-              selectedCount: tel.selectedCount,
-              activeInUseSelectedCount: tel.activeInUseSelectedCount,
-            }));
+            syncFallbackSelection(engine, req.visibleIndices);
             break;
           }
           case 'SELECT_ROWS': {
             engine.selectRows(req.rowIndices, req.selected);
-            setSelectedMap(engine.getSelectedRowSet(req.visibleIndices));
-            const tel = engine.getTelemetry(0);
-            setTelemetry((prev) => ({
-              ...prev,
-              selectedCount: tel.selectedCount,
-              activeInUseSelectedCount: tel.activeInUseSelectedCount,
-            }));
+            syncFallbackSelection(engine, req.visibleIndices);
             break;
           }
           case 'SELECT_ALL_MATCHED': {
             engine.selectAllMatched();
-            setSelectedMap(engine.getSelectedRowSet(req.visibleIndices));
-            const tel = engine.getTelemetry(0);
-            setTelemetry((prev) => ({
-              ...prev,
-              selectedCount: tel.selectedCount,
-              activeInUseSelectedCount: tel.activeInUseSelectedCount,
-            }));
+            syncFallbackSelection(engine, req.visibleIndices);
             break;
           }
           case 'CLEAR_SELECTION': {
@@ -443,88 +402,37 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
             break;
           }
           case 'BULK_UPDATE_STATUS': {
-            const count = engine.bulkUpdateStatus(req.status);
-            if (count > 0) {
-              setHasCustomMutations(true);
-            }
-            const qRes = engine.query(
-              filtersRef.current,
-              sortFieldRef.current,
-              sortDirectionRef.current,
-            );
-            setMatchedCount(qRes.matchedRecords);
-            setQueryRevision((r) => r + 1);
-            setFacetCounts(qRes.facetCounts);
-            setTelemetry(qRes.telemetry);
-            const nextToast = buildMutationToast({
-              type: 'MUTATION_DONE',
+            finishFallbackMutation(engine, {
               requestId: req.requestId,
               action: 'bulk_status',
-              affectedCount: count,
-              telemetry: qRes.telemetry,
+              affectedCount: engine.bulkUpdateStatus(req.status),
+              markMutated: true,
             });
-            if (nextToast) {
-              showToast(nextToast);
-            }
             break;
           }
           case 'BULK_UPDATE_DIFFICULTY': {
-            const count = engine.bulkUpdateDifficulty(req.difficulty);
-            if (count > 0) {
-              setHasCustomMutations(true);
-            }
-            const qRes = engine.query(
-              filtersRef.current,
-              sortFieldRef.current,
-              sortDirectionRef.current,
-            );
-            setMatchedCount(qRes.matchedRecords);
-            setQueryRevision((r) => r + 1);
-            setFacetCounts(qRes.facetCounts);
-            setTelemetry(qRes.telemetry);
-            const nextToast = buildMutationToast({
-              type: 'MUTATION_DONE',
+            finishFallbackMutation(engine, {
               requestId: req.requestId,
               action: 'bulk_difficulty',
-              affectedCount: count,
-              telemetry: qRes.telemetry,
+              affectedCount: engine.bulkUpdateDifficulty(req.difficulty),
+              markMutated: true,
             });
-            if (nextToast) {
-              showToast(nextToast);
-            }
             break;
           }
           case 'BULK_DELETE': {
-            const count = engine.bulkDeleteSelected();
-            if (count > 0) {
-              setHasCustomMutations(true);
-            }
-            const qRes = engine.query(
-              filtersRef.current,
-              sortFieldRef.current,
-              sortDirectionRef.current,
-            );
-            setMatchedCount(qRes.matchedRecords);
-            setQueryRevision((r) => r + 1);
-            setFacetCounts(qRes.facetCounts);
-            setTelemetry(qRes.telemetry);
-            setSelectedMap({});
-            const nextToast = buildMutationToast({
-              type: 'MUTATION_DONE',
+            finishFallbackMutation(engine, {
               requestId: req.requestId,
               action: 'bulk_delete',
-              affectedCount: count,
-              telemetry: qRes.telemetry,
+              affectedCount: engine.bulkDeleteSelected(),
+              markMutated: true,
+              clearSelection: true,
             });
-            if (nextToast) {
-              showToast(nextToast);
-            }
             break;
           }
         }
       });
     },
-    [buildMutationToast, showToast],
+    [finishFallbackMutation, syncFallbackQueryState, syncFallbackSelection],
   );
 
   const runQuery = useCallback(
