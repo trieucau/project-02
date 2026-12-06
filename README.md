@@ -15,7 +15,9 @@
 * **CKEditor 5 + MathLive + KaTeX (`mhchem`) + DOMPurify:**
   * Soạn thảo giàu định dạng (**CKEditor 5** GPL) cho Nội dung & Lời giải, kết hợp trình soạn công thức trực quan WYSIWYG (**MathLive** xuất LaTeX & MathML) và bảng ký hiệu nhanh cho **cả Nội dung lẫn từng Phương án A/B/C/D**.
   * Tích hợp `katex/contrib/mhchem` (Toán/Lý/Hóa) và `DOMPurify` (chống XSS); tách chunk bằng `React.lazy()` và `manualChunks` để không tốn RAM khi chỉ xem bảng.
-* **IndexedDB (`src/utils/draftStorage.ts`):** Lưu bất đồng bộ bản nháp form Thêm mới và tùy chọn hiển thị bảng (mật độ dòng, cột ẩn/hiện, chế độ xem).
+* **Quản lý hình ảnh tối ưu RAM & chống file rác (`src/services/mediaStorage.ts`):**
+  * Giữ ảnh tạm dạng `Blob`/`ObjectURL` khi đang soạn (hỗ trợ chọn file, kéo-thả, dán `Ctrl+V` hoặc URL); **chỉ nén WebP (max `1280px`) + tạo thumbnail (`96px`) và lưu vào IndexedDB khi bấm Lưu** (hủy form không tạo file rác).
+  * Lưu 1 bit cờ `hasImage` trong `packedMeta` giúp lọc `"Chỉ câu có hình ảnh"` trên 10 triệu dòng tức thì; trên bảng chỉ hiện badge/thumbnail `28px` giữ chiều cao dòng cố định, dùng LRU `ObjectURL` cache tự `revokeObjectURL`, và xem phóng to Lightbox trong Drawer.
 * **Vitest + React Testing Library + `@testing-library/user-event`:** Kiểm thử tự động unit, integration và benchmark hiệu năng 1.000.000 bản ghi.
 
 ---

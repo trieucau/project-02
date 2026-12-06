@@ -118,12 +118,45 @@ describe('Enterprise Question Bank UI Integration', () => {
       'active',
     );
 
+    // Đính kèm 1 hình ảnh minh họa vào câu hỏi trước khi Lưu
+    const imgFile = new File([new Uint8Array([137, 80, 78, 71])], 'do-thi.png', {
+      type: 'image/png',
+    });
+    const fileInput = within(dialog).getByLabelText(
+      /Tải lên hình ảnh câu hỏi/i,
+    );
+    await user.upload(fileInput, imgFile);
+    await waitFor(() => {
+      expect(within(dialog).getByText('do-thi.png')).toBeInTheDocument();
+    });
+
     await user.click(within(dialog).getByRole('button', { name: 'Lưu' }));
 
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
       expect(screen.getAllByText('1.001').length).toBeGreaterThanOrEqual(2);
       expect(screen.getByText('Q00001001')).toBeInTheDocument();
+      expect(screen.getByText('1 ảnh')).toBeInTheDocument();
+    });
+
+    // Lọc "Chỉ câu có hình ảnh" -> ra đúng Q00001001 rồi tắt lọc
+    await user.click(
+      screen.getByRole('button', {
+        name: /Chỉ câu có hình ảnh/i,
+        pressed: false,
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getAllByRole('row')).toHaveLength(2);
+    });
+    await user.click(
+      screen.getByRole('button', {
+        name: /Chỉ câu có hình ảnh/i,
+        pressed: true,
+      }),
+    );
+    await waitFor(() => {
+      expect(screen.getAllByRole('row')).toHaveLength(26);
     });
 
     // 3. Mở Drawer chi tiết của câu hỏi mới -> Chỉnh sửa -> Nhân bản v2 -> Xóa & Hoàn tác

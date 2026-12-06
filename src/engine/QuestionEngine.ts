@@ -18,6 +18,7 @@ import type {
   FacetCounts,
   GradeLevel,
   Question,
+  QuestionAttachment,
   QuestionFilters,
   QuestionMutationInput,
   QuestionSortField,
@@ -49,7 +50,8 @@ const WORDS_PER_BLOCK = 64; // 2.048 dòng mỗi block -> ~4.883 blocks cho 10M 
  * - bits 18..20 (3b): authorIdx (0..5)
  * - bits 21..22 (2b): reviewerIdx (0..3)
  * - bit  23     (1b): deleted (0..1)
- * - bits 24..31 (8b): version (1..255)
+ * - bits 24..30 (7b): version (1..127)
+ * - bit  31     (1b): hasImage (0..1) - lọc câu có hình ảnh trong O(1) trên 10M dòng
  */
 const SHIFT_SUBJECT = 0;
 const SHIFT_GRADE = 3;
@@ -62,6 +64,7 @@ const SHIFT_AUTHOR = 18;
 const SHIFT_REVIEWER = 21;
 const SHIFT_DELETED = 23;
 const SHIFT_VERSION = 24;
+const SHIFT_HAS_IMAGE = 31;
 
 /**
  * Bit-packing layout 2: `packedStats: Uint32Array` (4 bytes/dòng cho 4 chỉ số)
@@ -95,6 +98,7 @@ interface CustomQuestionRecord {
   author: string;
   reviewer: string;
   updatedAt: string;
+  attachments: QuestionAttachment[];
   searchNormalized: string;
 }
 
@@ -213,7 +217,10 @@ export class QuestionEngine {
     return ((this.packedMeta[i] >>> SHIFT_DELETED) & MASK_1) === 1;
   }
   private getVersion(i: number): number {
-    return (this.packedMeta[i] >>> SHIFT_VERSION) & MASK_8;
+    return (this.packedMeta[i] >>> SHIFT_VERSION) & MASK_7;
+  }
+  private hasImage(i: number): boolean {
+    return ((this.packedMeta[i] >>> SHIFT_HAS_IMAGE) & MASK_1) === 1;
   }
 
   private getCorrectRate(i: number): number {
@@ -263,6 +270,7 @@ export class QuestionEngine {
     rIdx: number,
     deleted: number,
     ver: number,
+    hasImg = 0,
   ): number {
     return (
       ((sIdx & MASK_3) << SHIFT_SUBJECT) |
@@ -275,7 +283,8 @@ export class QuestionEngine {
       ((aIdx & MASK_3) << SHIFT_AUTHOR) |
       ((rIdx & MASK_2) << SHIFT_REVIEWER) |
       ((deleted & MASK_1) << SHIFT_DELETED) |
-      ((ver & MASK_8) << SHIFT_VERSION)
+      ((ver & MASK_7) << SHIFT_VERSION) |
+      ((hasImg & MASK_1) << SHIFT_HAS_IMAGE)
     ) >>> 0;
   }
 
@@ -556,12 +565,14 @@ export class QuestionEngine {
       filters.questionTypes.map((t) => QUESTION_TYPE_OPTIONS.indexOf(t)),
     );
 
+    const hasImageOnly = Boolean(filters.hasImageOnly);
     const normalizedKw = normalizeVietnamese(filters.keyword);
     const hasPackedFilters =
       gradeBitMask !== 0 ||
       bloomBitMask !== 0 ||
       diffBitMask !== 0 ||
-      typeBitMask !== 0;
+      typeBitMask !== 0 ||
+      hasImageOnly;
 
     let templateMatched: Uint8Array | null = null;
     let topicMatchedBySubject: boolean[][] | null = null;
@@ -696,7 +707,8 @@ export class QuestionEngine {
             (gradeBitMask !== 0 && (gradeBitMask & (1 << gIdx)) === 0) ||
             (bloomBitMask !== 0 && (bloomBitMask & (1 << bIdx)) === 0) ||
             (diffBitMask !== 0 && (diffBitMask & (1 << dIdx)) === 0) ||
-            (typeBitMask !== 0 && (typeBitMask & (1 << tIdx)) === 0)
+            (typeBitMask !== 0 && (typeBitMask & (1 << tIdx)) === 0) ||
+            (hasImageOnly && ((meta >>> SHIFT_HAS_IMAGE) & MASK_1) === 0)
           ) {
             clearBit(resultMask, rowIndex);
             continue;
@@ -1051,6 +1063,7 @@ export class QuestionEngine {
         reviewer: custom.reviewer,
         createdAt,
         updatedAt: custom.updatedAt,
+        attachments: custom.attachments,
       };
     }
 
@@ -1087,6 +1100,7 @@ export class QuestionEngine {
       reviewer: REVIEWERS[this.getReviewerIdx(rowIndex)] ?? REVIEWERS[0],
       createdAt,
       updatedAt,
+      attachments: this.hasImage(rowIndex) ? [] : undefined,
     };
   }
 
@@ -1113,6 +1127,12 @@ export class QuestionEngine {
     const todayIso = getTodayIsoDate();
     const todayDays = isoDateToEpochDays(todayIso);
 
+    const attachments = input.attachments ?? [];
+    const hasImgFlag =
+      attachments.length > 0 || input.options.some((o) => Boolean(o.attachment))
+        ? 1
+        : 0;
+
     this.packedMeta[rowIndex] = this.packMeta(
       sIdx,
       gIdx,
@@ -1125,6 +1145,7 @@ export class QuestionEngine {
       0,
       0,
       initialVersion,
+      hasImgFlag,
     );
     this.packedStats[rowIndex] = this.packStats(0, 0, input.estimatedSeconds, 0);
     this.usageCount[rowIndex] = 0;
@@ -1142,6 +1163,13 @@ export class QuestionEngine {
     const id = `Q${numStr}`;
     const code = `${SUBJECT_CODES[input.subject]}-${gradeNum}-${numStr}`;
 
+    const attachmentAltText = [
+      ...attachments.map((a) => a.alt),
+      ...input.options.map((o) => o.attachment?.alt ?? ''),
+    ]
+      .filter(Boolean)
+      .join(' ');
+
     this.customRecords.set(rowIndex, {
       id,
       code,
@@ -1154,8 +1182,9 @@ export class QuestionEngine {
       author: input.author.trim(),
       reviewer: REVIEWERS[0],
       updatedAt: todayIso,
+      attachments,
       searchNormalized: normalizeVietnamese(
-        `${id} ${code} ${stripHtmlToText(input.content)} ${input.topic} ${stripHtmlToText(input.explanation)} ${input.tags.join(' ')} ${input.author}`,
+        `${id} ${code} ${stripHtmlToText(input.content)} ${input.topic} ${stripHtmlToText(input.explanation)} ${input.tags.join(' ')} ${input.author} ${attachmentAltText}`,
       ),
     });
 
@@ -1179,6 +1208,12 @@ export class QuestionEngine {
     const stIdx = STATUS_OPTIONS.indexOf(input.status);
     const todayIso = getTodayIsoDate();
 
+    const attachments = input.attachments ?? existing.attachments ?? [];
+    const hasImgFlag =
+      attachments.length > 0 || input.options.some((o) => Boolean(o.attachment))
+        ? 1
+        : 0;
+
     this.packedMeta[rowIndex] = this.packMeta(
       sIdx,
       gIdx,
@@ -1191,6 +1226,7 @@ export class QuestionEngine {
       this.getReviewerIdx(rowIndex),
       this.isDeleted(rowIndex) ? 1 : 0,
       existing.version,
+      hasImgFlag,
     );
     this.packedStats[rowIndex] = this.packStats(
       this.getCorrectRate(rowIndex),
@@ -1201,6 +1237,13 @@ export class QuestionEngine {
 
     setBit(this.subjectBits[sIdx], rowIndex);
     setBit(this.statusBits[stIdx], rowIndex);
+
+    const attachmentAltText = [
+      ...attachments.map((a) => a.alt),
+      ...input.options.map((o) => o.attachment?.alt ?? ''),
+    ]
+      .filter(Boolean)
+      .join(' ');
 
     this.customRecords.set(rowIndex, {
       id: existing.id,
@@ -1214,8 +1257,9 @@ export class QuestionEngine {
       author: input.author.trim(),
       reviewer: existing.reviewer,
       updatedAt: todayIso,
+      attachments,
       searchNormalized: normalizeVietnamese(
-        `${existing.id} ${existing.code} ${stripHtmlToText(input.content)} ${input.topic} ${stripHtmlToText(input.explanation)} ${input.tags.join(' ')} ${input.author}`,
+        `${existing.id} ${existing.code} ${stripHtmlToText(input.content)} ${input.topic} ${stripHtmlToText(input.explanation)} ${input.tags.join(' ')} ${input.author} ${attachmentAltText}`,
       ),
     });
 
@@ -1239,6 +1283,7 @@ export class QuestionEngine {
         explanation: src.explanation,
         estimatedSeconds: src.estimatedSeconds,
         author: src.author,
+        attachments: src.attachments?.map((att) => ({ ...att })),
       },
       src.version + 1,
     );

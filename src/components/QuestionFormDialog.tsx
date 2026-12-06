@@ -1,5 +1,9 @@
 import { X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import {
+  commitDraftAttachments,
+  revokeDraftPreviews,
+} from '../services/mediaStorage';
 import type {
   BloomLevel,
   DifficultyLevel,
@@ -7,6 +11,7 @@ import type {
   QuestionFormErrors,
   QuestionFormValues,
   QuestionMutationInput,
+  QuestionOption,
   QuestionStatus,
   QuestionSubject,
   QuestionType,
@@ -47,6 +52,7 @@ function createEmptyFormValues(): QuestionFormValues {
     explanation: '',
     estimatedSeconds: '60',
     author: 'Nguyễn Minh Anh',
+    draftAttachments: [],
   };
 }
 
@@ -58,6 +64,7 @@ export function QuestionFormDialog({
   const [values, setValues] = useState<QuestionFormValues>(createEmptyFormValues);
   const [errors, setErrors] = useState<QuestionFormErrors>({});
   const [hasSavedDraft, setHasSavedDraft] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const contentInputRef = useRef<HTMLTextAreaElement>(null);
 
   useEffect(() => {
@@ -69,6 +76,7 @@ export function QuestionFormDialog({
     setValues(createEmptyFormValues());
     setErrors({});
     setHasSavedDraft(false);
+    setIsSaving(false);
     contentInputRef.current?.focus();
 
     void loadFromIndexedDB<QuestionFormValues>(DRAFT_KEY).then((draft) => {
@@ -100,7 +108,15 @@ export function QuestionFormDialog({
   ) => {
     setValues((prev) => {
       const next = { ...prev, [field]: value };
-      void saveToIndexedDB(DRAFT_KEY, next);
+      void saveToIndexedDB(DRAFT_KEY, {
+        ...next,
+        draftAttachments: [],
+        options: next.options.map((o) => ({
+          label: o.label,
+          text: o.text,
+          isCorrect: o.isCorrect,
+        })),
+      });
       return next;
     });
     setErrors((prev) => {
@@ -117,17 +133,30 @@ export function QuestionFormDialog({
   const handleRestoreDraft = async () => {
     const draft = await loadFromIndexedDB<QuestionFormValues>(DRAFT_KEY);
     if (draft) {
-      setValues(draft);
+      setValues({
+        ...createEmptyFormValues(),
+        ...draft,
+        draftAttachments: [],
+      });
       setHasSavedDraft(false);
     }
   };
 
+  const cleanupTempPreviews = () => {
+    revokeDraftPreviews(values.draftAttachments);
+    const optDrafts = values.options
+      .map((o) => o.draftAttachment)
+      .filter((d): d is NonNullable<typeof d> => Boolean(d));
+    revokeDraftPreviews(optDrafts);
+  };
+
   const handleCancel = () => {
+    cleanupTempPreviews();
     void removeFromIndexedDB(DRAFT_KEY);
     onClose();
   };
 
-  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const validationErrors = validateQuestionForm(values);
 
@@ -136,34 +165,64 @@ export function QuestionFormDialog({
       return;
     }
 
-    const tags = values.tagsText
-      .split(',')
-      .map((t) => t.trim())
-      .filter(Boolean);
+    setIsSaving(true);
+    try {
+      const committedAttachments = await commitDraftAttachments(
+        values.draftAttachments,
+      );
 
-    const isChoiceType =
-      values.questionType === 'single_choice' ||
-      values.questionType === 'multiple_choice';
+      const isChoiceType =
+        values.questionType === 'single_choice' ||
+        values.questionType === 'multiple_choice';
 
-    onSubmit({
-      content: values.content.trim(),
-      questionType: values.questionType as QuestionType,
-      subject: values.subject as QuestionSubject,
-      gradeLevel: values.gradeLevel as GradeLevel,
-      topic: values.topic.trim(),
-      bloomLevel: values.bloomLevel as BloomLevel,
-      difficulty: values.difficulty as DifficultyLevel,
-      status: values.status as QuestionStatus,
-      tags,
-      options: isChoiceType
-        ? values.options.filter((opt) => opt.text.trim().length > 0)
-        : [],
-      explanation: values.explanation.trim(),
-      estimatedSeconds: Number(values.estimatedSeconds),
-      author: values.author.trim(),
-    });
-    void removeFromIndexedDB(DRAFT_KEY);
-    onClose();
+      const finalOptions: QuestionOption[] = [];
+      if (isChoiceType) {
+        for (const opt of values.options) {
+          if (opt.text.trim().length === 0 && !opt.draftAttachment) {
+            continue;
+          }
+          let committedOptImg = opt.attachment;
+          if (opt.draftAttachment) {
+            const [saved] = await commitDraftAttachments([opt.draftAttachment]);
+            committedOptImg = saved;
+          }
+          finalOptions.push({
+            label: opt.label,
+            text: opt.text,
+            isCorrect: opt.isCorrect,
+            attachment: committedOptImg,
+          });
+        }
+      }
+
+      const tags = values.tagsText
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean);
+
+      onSubmit({
+        content: values.content.trim(),
+        questionType: values.questionType as QuestionType,
+        subject: values.subject as QuestionSubject,
+        gradeLevel: values.gradeLevel as GradeLevel,
+        topic: values.topic.trim(),
+        bloomLevel: values.bloomLevel as BloomLevel,
+        difficulty: values.difficulty as DifficultyLevel,
+        status: values.status as QuestionStatus,
+        tags,
+        options: finalOptions,
+        explanation: values.explanation.trim(),
+        estimatedSeconds: Number(values.estimatedSeconds),
+        author: values.author.trim(),
+        attachments: committedAttachments,
+      });
+
+      cleanupTempPreviews();
+      void removeFromIndexedDB(DRAFT_KEY);
+      onClose();
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
@@ -181,7 +240,7 @@ export function QuestionFormDialog({
               Thêm mới câu hỏi
             </h2>
             <p className="dialog-subtitle">
-              Thiết lập đầy đủ thuộc tính sư phạm, tương tác & kiểm duyệt
+              Thiết lập đầy đủ thuộc tính sư phạm, công thức & hình ảnh minh họa
             </p>
           </div>
           <button
@@ -222,12 +281,13 @@ export function QuestionFormDialog({
             <button
               type="button"
               className="btn-secondary"
+              disabled={isSaving}
               onClick={handleCancel}
             >
               Hủy
             </button>
-            <button type="submit" className="btn-primary">
-              Lưu
+            <button type="submit" className="btn-primary" disabled={isSaving}>
+              {isSaving ? 'Đang lưu...' : 'Lưu'}
             </button>
           </div>
         </form>

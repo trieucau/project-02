@@ -178,6 +178,7 @@ export const EMPTY_FILTERS: QuestionFilters = {
   difficulties: [],
   questionTypes: [],
   statuses: [],
+  hasImageOnly: false,
 };
 
 export type OptionalColumnKey =

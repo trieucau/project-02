@@ -1,4 +1,4 @@
-import { Filter, Search, X } from 'lucide-react';
+import { Filter, Image as ImageIcon, Search, X } from 'lucide-react';
 import { useEffect, useRef } from 'react';
 import {
   BLOOM_OPTIONS,
@@ -128,6 +128,13 @@ export function FilterPanel({
         })),
     });
   });
+  if (filters.hasImageOnly) {
+    activeChips.push({
+      label: 'Chỉ câu có hình ảnh',
+      onRemove: () =>
+        onChangeFilters((prev) => ({ ...prev, hasImageOnly: false })),
+    });
+  }
 
   const facetLabel = (base: string, count: number | undefined) =>
     count !== undefined ? `${base} (${formatNumber(count)})` : base;
@@ -307,6 +314,25 @@ export function FilterPanel({
             ))}
           </select>
         </div>
+      </div>
+
+      <div className="filter-secondary-row">
+        <button
+          type="button"
+          className={`filter-toggle-chip${
+            filters.hasImageOnly ? ' filter-toggle-chip--active' : ''
+          }`}
+          aria-pressed={Boolean(filters.hasImageOnly)}
+          onClick={() =>
+            onChangeFilters((prev) => ({
+              ...prev,
+              hasImageOnly: !prev.hasImageOnly,
+            }))
+          }
+        >
+          <ImageIcon size={13} aria-hidden="true" />
+          Chỉ câu có hình ảnh
+        </button>
       </div>
 
       {activeChips.length > 0 && (

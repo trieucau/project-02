@@ -23,6 +23,7 @@ const VALID_FORM = {
   explanation: 'Phân tích thành nhân tử $(x-2)(x-3)=0$.',
   estimatedSeconds: '60',
   author: 'Nguyễn Minh Anh',
+  draftAttachments: [],
 };
 
 describe('validateQuestionForm (v2 Enterprise)', () => {
@@ -41,6 +42,7 @@ describe('validateQuestionForm (v2 Enterprise)', () => {
       explanation: '',
       estimatedSeconds: '',
       author: '',
+      draftAttachments: [],
     });
 
     expect(hasValidationErrors(errors)).toBe(true);

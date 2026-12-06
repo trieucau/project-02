@@ -10,6 +10,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import type { OptionalColumnKey } from '../constants/question';
 import type {
   Question,
+  QuestionAttachment,
   QuestionSortField,
   RowDensity,
   SortDirection,
@@ -23,6 +24,7 @@ import {
   StatusBadge,
 } from './Badges';
 import { MathContent } from './MathContent';
+import { GridMediaLeading, ImageLightboxModal } from './MediaPreview';
 
 const MAX_SCROLL_HEIGHT_PX = 8_000_000;
 const HEADER_HEIGHT_PX = 38;
@@ -95,6 +97,10 @@ export function EnterpriseQuestionGrid({
 
   const [viewportHeight, setViewportHeight] = useState(520);
   const [logicalScrollTop, setLogicalScrollTop] = useState(0);
+  const [quickZoomItem, setQuickZoomItem] = useState<{
+    attachment: QuestionAttachment;
+    url: string;
+  } | null>(null);
   const isSyncingFromWheelRef = useRef(false);
 
   useEffect(() => {
@@ -290,15 +296,41 @@ export function EnterpriseQuestionGrid({
         id: 'content',
         size: 360,
         header: 'Nội dung',
-        cell: (info) => (
-          <div className="cell-content-wrap">
-            <MathContent
-              text={info.getValue()}
-              className="cell-content-clamp"
-            />
-            <span className="cell-topic-sub">{info.row.original.topic}</span>
-          </div>
-        ),
+        cell: (info) => {
+          const row = info.row.original;
+          const allAttachments = [
+            ...(row.attachments ?? []),
+            ...row.options
+              .map((o) => o.attachment)
+              .filter((a): a is NonNullable<typeof a> => Boolean(a)),
+          ];
+          return (
+            <div className="cell-content-row">
+              {allAttachments.length > 0 && (
+                <GridMediaLeading
+                  attachments={allAttachments}
+                  onZoom={(attachment, url) =>
+                    setQuickZoomItem({ attachment, url })
+                  }
+                />
+              )}
+              <div className="cell-content-wrap">
+                <MathContent
+                  text={info.getValue()}
+                  className="cell-content-clamp"
+                />
+                <div className="cell-sub-row">
+                  <span className="cell-topic-sub">{row.topic}</span>
+                  {allAttachments.length > 0 && (
+                    <span className="cell-img-count-tag">
+                      {allAttachments.length} ảnh
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        },
       }),
       columnHelper.accessor('subject', {
         id: 'subject',
@@ -526,6 +558,10 @@ export function EnterpriseQuestionGrid({
             )}
           </tbody>
         </table>
+        <ImageLightboxModal
+          item={quickZoomItem}
+          onClose={() => setQuickZoomItem(null)}
+        />
       </div>
     );
   }
@@ -703,6 +739,11 @@ export function EnterpriseQuestionGrid({
           </span>
         )}
       </div>
+
+      <ImageLightboxModal
+        item={quickZoomItem}
+        onClose={() => setQuickZoomItem(null)}
+      />
     </div>
   );
 }

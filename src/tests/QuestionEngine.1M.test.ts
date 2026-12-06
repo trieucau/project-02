@@ -83,9 +83,29 @@ describe('QuestionEngine — Benchmark & Windowed Operations trên 1M & 10M bả
       explanation: 'Áp dụng đạo hàm hàm hợp.',
       estimatedSeconds: 45,
       author: 'Nguyễn Minh Anh',
+      attachments: [
+        {
+          id: 'med_test_1',
+          name: 'do-thi.webp',
+          alt: 'Đồ thị hàm sin',
+          mimeType: 'image/webp',
+          width: 800,
+          height: 600,
+          sizeBytes: 12000,
+        },
+      ],
     });
     expect(engine.getActiveCount()).toBe(1_000_001);
     expect(added.id).toBe('Q01000001');
+
+    // Lọc nhanh 1-bit hasImageOnly trên 1.000.001 bản ghi chỉ trả về đúng 1 câu có ảnh
+    const imgFilterRes = engine.query(
+      { ...EMPTY_FILTERS, hasImageOnly: true },
+      'rowIndex',
+      'desc',
+    );
+    expect(imgFilterRes.matchedRecords).toBe(1);
+    expect(engine.getWindow(0, 1).rows[0].attachments).toHaveLength(1);
 
     const updated = engine.updateQuestion(added.rowIndex, {
       content: 'Tính đạo hàm cấp hai của hàm số $y = \\sin(2x) + e^{3x}$.',

@@ -7,14 +7,21 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { QUESTION_TYPE_CONFIG } from '../constants/question';
+import {
+  commitDraftAttachments,
+  revokeDraftPreviews,
+} from '../services/mediaStorage';
 import type {
   BloomLevel,
   DifficultyLevel,
+  DraftQuestionAttachment,
   GradeLevel,
   Question,
+  QuestionAttachment,
   QuestionFormErrors,
   QuestionFormValues,
   QuestionMutationInput,
+  QuestionOption,
   QuestionStatus,
   QuestionSubject,
   QuestionType,
@@ -28,6 +35,7 @@ import {
   StatusBadge,
 } from './Badges';
 import { MathContent } from './MathContent';
+import { ImageLightboxModal, MediaImage } from './MediaPreview';
 import { QuestionFormFields } from './QuestionFormFields';
 
 interface QuestionDetailDrawerProps {
@@ -42,9 +50,24 @@ function toFormValues(q: Question): QuestionFormValues {
   const defaultOptions = ['A', 'B', 'C', 'D'].map((label, idx) => {
     const existing = q.options[idx];
     return existing
-      ? { ...existing }
+      ? {
+          ...existing,
+          draftAttachment: existing.attachment
+            ? {
+                attachment: existing.attachment,
+                previewUrl: existing.attachment.url ?? '',
+              }
+            : undefined,
+        }
       : { label, text: '', isCorrect: false };
   });
+
+  const draftAttachments: DraftQuestionAttachment[] = (q.attachments ?? []).map(
+    (att) => ({
+      attachment: att,
+      previewUrl: att.url ?? '',
+    }),
+  );
 
   return {
     content: q.content,
@@ -60,6 +83,7 @@ function toFormValues(q: Question): QuestionFormValues {
     explanation: q.explanation,
     estimatedSeconds: String(q.estimatedSeconds),
     author: q.author,
+    draftAttachments,
   };
 }
 
@@ -74,6 +98,11 @@ export function QuestionDetailDrawer({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [values, setValues] = useState<QuestionFormValues | null>(null);
   const [errors, setErrors] = useState<QuestionFormErrors>({});
+  const [isSaving, setIsSaving] = useState(false);
+  const [lightboxItem, setLightboxItem] = useState<{
+    attachment: QuestionAttachment;
+    url: string;
+  } | null>(null);
 
   useEffect(() => {
     if (!question) {
@@ -83,15 +112,17 @@ export function QuestionDetailDrawer({
     setConfirmDelete(false);
     setValues(toFormValues(question));
     setErrors({});
+    setIsSaving(false);
+    setLightboxItem(null);
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
+      if (event.key === 'Escape' && !lightboxItem) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [question, onClose]);
+  }, [question, onClose, lightboxItem]);
 
   if (!question || !values) {
     return null;
@@ -115,7 +146,15 @@ export function QuestionDetailDrawer({
     });
   };
 
-  const handleSaveEdit = (event: React.FormEvent<HTMLFormElement>) => {
+  const cleanupEditDrafts = () => {
+    revokeDraftPreviews(values.draftAttachments);
+    const optDrafts = values.options
+      .map((o) => o.draftAttachment)
+      .filter((d): d is NonNullable<typeof d> => Boolean(d));
+    revokeDraftPreviews(optDrafts);
+  };
+
+  const handleSaveEdit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const validationErrors = validateQuestionForm(values);
     if (hasValidationErrors(validationErrors)) {
@@ -123,35 +162,70 @@ export function QuestionDetailDrawer({
       return;
     }
 
-    const isChoiceType =
-      values.questionType === 'single_choice' ||
-      values.questionType === 'multiple_choice';
+    setIsSaving(true);
+    try {
+      const committedAttachments = await commitDraftAttachments(
+        values.draftAttachments,
+      );
 
-    onUpdate(question.rowIndex, {
-      content: values.content.trim(),
-      questionType: values.questionType as QuestionType,
-      subject: values.subject as QuestionSubject,
-      gradeLevel: values.gradeLevel as GradeLevel,
-      topic: values.topic.trim(),
-      bloomLevel: values.bloomLevel as BloomLevel,
-      difficulty: values.difficulty as DifficultyLevel,
-      status: values.status as QuestionStatus,
-      tags: values.tagsText
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean),
-      options: isChoiceType
-        ? values.options.filter((opt) => opt.text.trim().length > 0)
-        : [],
-      explanation: values.explanation.trim(),
-      estimatedSeconds: Number(values.estimatedSeconds),
-      author: values.author.trim(),
-    });
-    onClose();
+      const isChoiceType =
+        values.questionType === 'single_choice' ||
+        values.questionType === 'multiple_choice';
+
+      const finalOptions: QuestionOption[] = [];
+      if (isChoiceType) {
+        for (const opt of values.options) {
+          if (opt.text.trim().length === 0 && !opt.draftAttachment) {
+            continue;
+          }
+          let committedOptImg = opt.attachment;
+          if (opt.draftAttachment?.pendingBlob) {
+            const [saved] = await commitDraftAttachments([opt.draftAttachment]);
+            committedOptImg = saved;
+          }
+          finalOptions.push({
+            label: opt.label,
+            text: opt.text,
+            isCorrect: opt.isCorrect,
+            attachment: committedOptImg,
+          });
+        }
+      }
+
+      onUpdate(question.rowIndex, {
+        content: values.content.trim(),
+        questionType: values.questionType as QuestionType,
+        subject: values.subject as QuestionSubject,
+        gradeLevel: values.gradeLevel as GradeLevel,
+        topic: values.topic.trim(),
+        bloomLevel: values.bloomLevel as BloomLevel,
+        difficulty: values.difficulty as DifficultyLevel,
+        status: values.status as QuestionStatus,
+        tags: values.tagsText
+          .split(',')
+          .map((t) => t.trim())
+          .filter(Boolean),
+        options: finalOptions,
+        explanation: values.explanation.trim(),
+        estimatedSeconds: Number(values.estimatedSeconds),
+        author: values.author.trim(),
+        attachments: committedAttachments,
+      });
+      cleanupEditDrafts();
+      onClose();
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   return (
-    <div className="drawer-backdrop" onClick={onClose}>
+    <div
+      className="drawer-backdrop"
+      onClick={() => {
+        cleanupEditDrafts();
+        onClose();
+      }}
+    >
       <aside
         className="drawer-panel"
         role="dialog"
@@ -167,7 +241,9 @@ export function QuestionDetailDrawer({
               <StatusBadge status={question.status} />
             </div>
             <h2 id="drawer-question-title" className="drawer-title">
-              {isEditing ? 'Chỉnh sửa câu hỏi' : `Chi tiết câu hỏi ${question.id}`}
+              {isEditing
+                ? 'Chỉnh sửa câu hỏi'
+                : `Chi tiết câu hỏi ${question.id}`}
             </h2>
           </div>
 
@@ -175,7 +251,10 @@ export function QuestionDetailDrawer({
             type="button"
             className="dialog-close-btn"
             aria-label="Đóng ngăn chi tiết"
-            onClick={onClose}
+            onClick={() => {
+              cleanupEditDrafts();
+              onClose();
+            }}
           >
             <X size={18} />
           </button>
@@ -207,7 +286,9 @@ export function QuestionDetailDrawer({
               <button
                 type="button"
                 className="btn-secondary"
+                disabled={isSaving}
                 onClick={() => {
+                  cleanupEditDrafts();
                   setValues(toFormValues(question));
                   setErrors({});
                   setIsEditing(false);
@@ -215,8 +296,8 @@ export function QuestionDetailDrawer({
               >
                 Hủy sửa
               </button>
-              <button type="submit" className="btn-primary">
-                Lưu thay đổi
+              <button type="submit" className="btn-primary" disabled={isSaving}>
+                {isSaving ? 'Đang lưu...' : 'Lưu thay đổi'}
               </button>
             </div>
           </form>
@@ -238,6 +319,26 @@ export function QuestionDetailDrawer({
                   <MathContent text={question.content} />
                 </div>
 
+                {question.attachments && question.attachments.length > 0 && (
+                  <div className="detail-media-grid">
+                    {question.attachments.map((att) => (
+                      <figure key={att.id} className="detail-media-card">
+                        <MediaImage
+                          attachment={att}
+                          onZoom={(a, url) =>
+                            setLightboxItem({ attachment: a, url })
+                          }
+                        />
+                        {att.alt && (
+                          <figcaption className="detail-media-caption">
+                            {att.alt}
+                          </figcaption>
+                        )}
+                      </figure>
+                    ))}
+                  </div>
+                )}
+
                 {question.options.length > 0 && (
                   <ul className="detail-options-list">
                     {question.options.map((opt) => (
@@ -248,7 +349,19 @@ export function QuestionDetailDrawer({
                         }`}
                       >
                         <span className="option-label-chip">{opt.label}</span>
-                        <MathContent text={opt.text} />
+                        <div className="detail-option-content">
+                          <MathContent text={opt.text} />
+                          {opt.attachment && (
+                            <div className="detail-option-media">
+                              <MediaImage
+                                attachment={opt.attachment}
+                                onZoom={(a, url) =>
+                                  setLightboxItem({ attachment: a, url })
+                                }
+                              />
+                            </div>
+                          )}
+                        </div>
                       </li>
                     ))}
                   </ul>
@@ -419,6 +532,11 @@ export function QuestionDetailDrawer({
           </>
         )}
       </aside>
+
+      <ImageLightboxModal
+        item={lightboxItem}
+        onClose={() => setLightboxItem(null)}
+      />
     </div>
   );
 }

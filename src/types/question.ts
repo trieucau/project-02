@@ -34,10 +34,37 @@ export type QuestionStatus =
   | 'piloting'
   | 'archived';
 
+export interface QuestionAttachment {
+  id: string;
+  url?: string;
+  name: string;
+  alt: string;
+  mimeType: string;
+  width: number;
+  height: number;
+  sizeBytes: number;
+}
+
+export interface DraftQuestionAttachment {
+  attachment: QuestionAttachment;
+  previewUrl: string;
+  pendingBlob?: Blob;
+  pendingThumbBlob?: Blob;
+}
+
 export interface QuestionOption {
   label: string;
   text: string;
   isCorrect: boolean;
+  attachment?: QuestionAttachment;
+}
+
+export interface DraftQuestionOption {
+  label: string;
+  text: string;
+  isCorrect: boolean;
+  attachment?: QuestionAttachment;
+  draftAttachment?: DraftQuestionAttachment;
 }
 
 export interface Question {
@@ -64,6 +91,7 @@ export interface Question {
   reviewer: string;
   createdAt: string;
   updatedAt: string;
+  attachments?: QuestionAttachment[];
 }
 
 export interface QuestionMutationInput {
@@ -80,6 +108,7 @@ export interface QuestionMutationInput {
   explanation: string;
   estimatedSeconds: number;
   author: string;
+  attachments?: QuestionAttachment[];
 }
 
 export interface QuestionFormValues {
@@ -92,10 +121,11 @@ export interface QuestionFormValues {
   difficulty: DifficultyLevel | '';
   status: QuestionStatus | '';
   tagsText: string;
-  options: QuestionOption[];
+  options: DraftQuestionOption[];
   explanation: string;
   estimatedSeconds: string;
   author: string;
+  draftAttachments: DraftQuestionAttachment[];
 }
 
 export type QuestionFormErrors = Partial<
@@ -133,6 +163,7 @@ export interface QuestionFilters {
   difficulties: DifficultyLevel[];
   questionTypes: QuestionType[];
   statuses: QuestionStatus[];
+  hasImageOnly?: boolean;
 }
 
 export interface FacetCounts {

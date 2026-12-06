@@ -1,4 +1,4 @@
-import { Plus, Sigma, Sparkles, Trash2 } from 'lucide-react';
+import { ImagePlus, Plus, Sigma, Sparkles, Trash2 } from 'lucide-react';
 import type { RefObject } from 'react';
 import { useRef, useState } from 'react';
 import {
@@ -13,6 +13,10 @@ import {
   SUBJECT_OPTIONS,
   TOPICS_BY_SUBJECT,
 } from '../constants/question';
+import {
+  prepareDraftAttachment,
+  revokeSafeObjectUrl,
+} from '../services/mediaStorage';
 import type {
   BloomLevel,
   DifficultyLevel,
@@ -24,10 +28,12 @@ import type {
   QuestionType,
 } from '../types/question';
 import { CONTENT_MAX_LENGTH } from '../utils/validation';
+import { ImageAttachmentField } from './editor/ImageAttachmentField';
 import { MathEquationModal } from './editor/MathEquationModal';
 import { RichTextField } from './editor/RichTextField';
 import { SymbolQuickPalette } from './editor/SymbolQuickPalette';
 import { MathContent } from './MathContent';
+import { MediaImage } from './MediaPreview';
 
 interface QuestionFormFieldsProps {
   idPrefix: string;
@@ -63,6 +69,7 @@ export function QuestionFormFields({
     number | null
   >(null);
   const optionInputRefs = useRef<(HTMLInputElement | null)[]>([]);
+  const optionFileInputRefs = useRef<(HTMLInputElement | null)[]>([]);
 
   const topicSuggestions = values.subject
     ? TOPICS_BY_SUBJECT[values.subject]
@@ -131,6 +138,10 @@ export function QuestionFormFields({
     if (values.options.length <= 2) {
       return;
     }
+    const targetDraft = values.options[idx]?.draftAttachment;
+    if (targetDraft?.pendingBlob) {
+      revokeSafeObjectUrl(targetDraft.previewUrl);
+    }
     const filtered = values.options
       .filter((_, i) => i !== idx)
       .map((opt, i) => ({ ...opt, label: OPTION_LABELS[i] }));
@@ -138,6 +149,43 @@ export function QuestionFormFields({
     if (activeOptionPaletteIdx === idx) {
       setActiveOptionPaletteIdx(null);
     }
+  };
+
+  const handleOptionImageSelect = async (idx: number, file: File) => {
+    const res = await prepareDraftAttachment(
+      file,
+      `Hình minh họa phương án ${values.options[idx]?.label ?? ''}`,
+    );
+    if (!res.draft) {
+      return;
+    }
+    const prevDraft = values.options[idx]?.draftAttachment;
+    if (prevDraft?.pendingBlob) {
+      revokeSafeObjectUrl(prevDraft.previewUrl);
+    }
+    const next = values.options.map((opt, i) =>
+      i === idx
+        ? {
+            ...opt,
+            attachment: res.draft!.attachment,
+            draftAttachment: res.draft,
+          }
+        : opt,
+    );
+    onUpdateField('options', next);
+  };
+
+  const handleRemoveOptionImage = (idx: number) => {
+    const prevDraft = values.options[idx]?.draftAttachment;
+    if (prevDraft?.pendingBlob) {
+      revokeSafeObjectUrl(prevDraft.previewUrl);
+    }
+    const next = values.options.map((opt, i) =>
+      i === idx
+        ? { ...opt, attachment: undefined, draftAttachment: undefined }
+        : opt,
+    );
+    onUpdateField('options', next);
   };
 
   return (
@@ -154,6 +202,11 @@ export function QuestionFormFields({
         textareaRef={contentInputRef}
         onChange={(val) => onUpdateField('content', val)}
         onOpenMathModal={(cb) => openMathModalFor('Nội dung câu hỏi', cb)}
+      />
+
+      <ImageAttachmentField
+        drafts={values.draftAttachments}
+        onChange={(next) => onUpdateField('draftAttachments', next)}
       />
 
       <div className="form-row">
@@ -435,6 +488,31 @@ export function QuestionFormFields({
                   >
                     <Sparkles size={14} />
                   </button>
+                  <button
+                    type="button"
+                    className="btn-option-tool"
+                    title={`Đính kèm ảnh vào phương án ${opt.label}`}
+                    aria-label={`Đính kèm ảnh vào phương án ${opt.label}`}
+                    onClick={() => optionFileInputRefs.current[idx]?.click()}
+                  >
+                    <ImagePlus size={14} />
+                  </button>
+                  <input
+                    ref={(el) => {
+                      optionFileInputRefs.current[idx] = el;
+                    }}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml"
+                    className="sr-only"
+                    aria-label={`Tệp ảnh phương án ${opt.label}`}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) {
+                        void handleOptionImageSelect(idx, f);
+                        e.target.value = '';
+                      }
+                    }}
+                  />
                   {values.options.length > 2 && (
                     <button
                       type="button"
@@ -447,6 +525,34 @@ export function QuestionFormFields({
                     </button>
                   )}
                 </div>
+
+                {(opt.draftAttachment || opt.attachment) && (
+                  <div className="option-image-row">
+                    {opt.draftAttachment?.previewUrl ? (
+                      <img
+                        src={opt.draftAttachment.previewUrl}
+                        alt={opt.draftAttachment.attachment.alt}
+                        className="option-image-thumb"
+                      />
+                    ) : opt.attachment ? (
+                      <MediaImage
+                        attachment={opt.attachment}
+                        preferThumb
+                        className="option-image-thumb"
+                      />
+                    ) : null}
+                    <span className="option-image-name">
+                      {(opt.draftAttachment?.attachment ?? opt.attachment)?.name}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-link-clear"
+                      onClick={() => handleRemoveOptionImage(idx)}
+                    >
+                      Gỡ ảnh
+                    </button>
+                  </div>
+                )}
 
                 {activeOptionPaletteIdx === idx && (
                   <SymbolQuickPalette
