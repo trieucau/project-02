@@ -19,7 +19,7 @@ export type WorkerRequest =
       sortField: QuestionSortField;
       sortDirection: SortDirection;
     }
-  | { type: 'GET_ROWS'; requestId: number; indices: number[] }
+  | { type: 'GET_WINDOW'; requestId: number; start: number; end: number }
   | {
       type: 'ADD_QUESTION';
       requestId: number;
@@ -71,13 +71,14 @@ export type WorkerResponse =
   | {
       type: 'QUERY_DONE';
       requestId: number;
-      indicesBuffer: ArrayBufferLike;
+      matchedRecords: number;
       facetCounts: FacetCounts;
       telemetry: EngineTelemetry;
     }
   | {
-      type: 'ROWS_DONE';
+      type: 'WINDOW_DONE';
       requestId: number;
+      start: number;
       rows: Question[];
       selectedMap: Record<number, boolean>;
     }

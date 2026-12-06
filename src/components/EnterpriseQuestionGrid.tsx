@@ -31,9 +31,10 @@ interface EnterpriseQuestionGridProps {
   viewMode: ViewMode;
   density: RowDensity;
   visibleColumns: Record<OptionalColumnKey, boolean>;
-  matchedIndices: Int32Array;
-  rowsByIndex: Record<number, Question>;
-  paginatedRows: Question[];
+  matchedCount: number;
+  queryRevision: number;
+  windowStart: number;
+  windowRows: Question[];
   activeWindowIndices: number[];
   selectedMap: Record<number, boolean>;
   sortField: QuestionSortField;
@@ -71,9 +72,10 @@ export function EnterpriseQuestionGrid({
   viewMode,
   density,
   visibleColumns,
-  matchedIndices,
-  rowsByIndex,
-  paginatedRows,
+  matchedCount,
+  queryRevision,
+  windowStart,
+  windowRows,
   activeWindowIndices,
   selectedMap,
   sortField,
@@ -86,9 +88,8 @@ export function EnterpriseQuestionGrid({
   onOpenDetail,
 }: EnterpriseQuestionGridProps) {
   const scrollContainerRef = useRef<HTMLDivElement>(null);
-  const totalMatched = matchedIndices.length;
   const rowHeight = density === 'compact' ? 52 : 66;
-  const rawTotalHeight = totalMatched * rowHeight;
+  const rawTotalHeight = matchedCount * rowHeight;
   const isScaledMode =
     viewMode === 'virtual' && rawTotalHeight > MAX_SCROLL_HEIGHT_PX;
 
@@ -115,9 +116,8 @@ export function EnterpriseQuestionGrid({
     activeWindowIndices.length > 0 &&
     activeWindowIndices.every((idx) => Boolean(selectedMap[idx]));
 
-  // Standard TanStack Virtualizer khi tổng chiều cao <= 8M px
   const rowVirtualizer = useVirtualizer({
-    count: viewMode === 'virtual' && !isScaledMode ? totalMatched : 0,
+    count: viewMode === 'virtual' && !isScaledMode ? matchedCount : 0,
     getScrollElement: () => scrollContainerRef.current,
     estimateSize: () => rowHeight,
     overscan: 10,
@@ -125,7 +125,6 @@ export function EnterpriseQuestionGrid({
 
   const virtualItems = rowVirtualizer.getVirtualItems();
 
-  // Tính khoảng dòng cho Scaled Virtual Mode (1M - 10M+ dòng)
   const maxLogicalScroll = Math.max(0, rawTotalHeight - viewportHeight);
   const maxDomScroll = Math.max(1, MAX_SCROLL_HEIGHT_PX - viewportHeight);
   const clampedLogicalTop = Math.min(logicalScrollTop, maxLogicalScroll);
@@ -138,20 +137,19 @@ export function EnterpriseQuestionGrid({
     : 0;
   const scaledVisibleCount = isScaledMode
     ? Math.min(
-        totalMatched - scaledFirstIdx,
+        matchedCount - scaledFirstIdx,
         Math.ceil(viewportHeight / rowHeight) + 2,
       )
     : 0;
 
-  // Cập nhật range cần hydrate từ Worker
   useEffect(() => {
-    if (viewMode !== 'virtual' || totalMatched === 0) {
+    if (viewMode !== 'virtual' || matchedCount === 0) {
       return;
     }
     if (isScaledMode) {
       const start = Math.max(0, scaledFirstIdx - 10);
       const end = Math.min(
-        totalMatched,
+        matchedCount,
         scaledFirstIdx + scaledVisibleCount + 10,
       );
       onVirtualRangeChange({ start, end });
@@ -159,17 +157,17 @@ export function EnterpriseQuestionGrid({
     }
 
     if (virtualItems.length === 0) {
-      onVirtualRangeChange({ start: 0, end: Math.min(totalMatched, 30) });
+      onVirtualRangeChange({ start: 0, end: Math.min(matchedCount, 30) });
       return;
     }
     const first = virtualItems[0].index;
     const last = virtualItems[virtualItems.length - 1].index;
     const start = Math.max(0, first - 12);
-    const end = Math.min(totalMatched, last + 13);
+    const end = Math.min(matchedCount, last + 13);
     onVirtualRangeChange({ start, end });
   }, [
     viewMode,
-    totalMatched,
+    matchedCount,
     isScaledMode,
     scaledFirstIdx,
     scaledVisibleCount,
@@ -177,15 +175,13 @@ export function EnterpriseQuestionGrid({
     onVirtualRangeChange,
   ]);
 
-  // Cuộn về đầu khi đổi filter/sort làm thay đổi tập kết quả
   useEffect(() => {
     setLogicalScrollTop(0);
     if (viewMode === 'virtual' && scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
-  }, [matchedIndices, viewMode]);
+  }, [queryRevision, viewMode]);
 
-  // Wheel listener mượt 1:1 pixel trong Scaled Virtual Mode
   useEffect(() => {
     const container = scrollContainerRef.current;
     if (!container || !isScaledMode) {
@@ -230,34 +226,6 @@ export function EnterpriseQuestionGrid({
     const ratio = container.scrollTop / maxDomScroll;
     setLogicalScrollTop(Math.round(ratio * maxLogicalScroll));
   };
-
-  const tableData = useMemo(() => {
-    if (viewMode === 'paginated') {
-      return paginatedRows;
-    }
-    if (isScaledMode) {
-      const slice: Question[] = [];
-      for (let i = 0; i < scaledVisibleCount; i++) {
-        const q = rowsByIndex[matchedIndices[scaledFirstIdx + i]];
-        if (q) {
-          slice.push(q);
-        }
-      }
-      return slice;
-    }
-    return virtualItems
-      .map((item) => rowsByIndex[matchedIndices[item.index]])
-      .filter((q): q is Question => Boolean(q));
-  }, [
-    viewMode,
-    isScaledMode,
-    paginatedRows,
-    scaledVisibleCount,
-    scaledFirstIdx,
-    virtualItems,
-    rowsByIndex,
-    matchedIndices,
-  ]);
 
   const columns = useMemo(
     () => [
@@ -490,7 +458,7 @@ export function EnterpriseQuestionGrid({
   );
 
   const table = useReactTable({
-    data: tableData,
+    data: windowRows,
     columns,
     state: {
       columnVisibility: visibleColumns,
@@ -571,23 +539,23 @@ export function EnterpriseQuestionGrid({
     )
     .join(' ');
 
-  const rowsById = new Map(
-    table.getRowModel().rows.map((r) => [r.original.rowIndex, r]),
+  const rowsByLogicalPos = new Map(
+    table.getRowModel().rows.map((r, idx) => [windowStart + idx, r]),
   );
 
   const displayStart =
-    totalMatched === 0
+    matchedCount === 0
       ? 0
       : isScaledMode
         ? scaledFirstIdx + 1
         : (virtualItems[0]?.index ?? 0) + 1;
   const displayEnd =
-    totalMatched === 0
+    matchedCount === 0
       ? 0
       : isScaledMode
-        ? Math.min(totalMatched, scaledFirstIdx + scaledVisibleCount)
+        ? Math.min(matchedCount, scaledFirstIdx + scaledVisibleCount)
         : Math.min(
-            totalMatched,
+            matchedCount,
             (virtualItems[virtualItems.length - 1]?.index ?? 0) + 1,
           );
 
@@ -618,7 +586,7 @@ export function EnterpriseQuestionGrid({
             ))}
           </div>
 
-          {totalMatched === 0 ? (
+          {matchedCount === 0 ? (
             <div className="virtual-empty">{emptyMessage}</div>
           ) : isScaledMode ? (
             <div
@@ -631,8 +599,7 @@ export function EnterpriseQuestionGrid({
               >
                 {Array.from({ length: scaledVisibleCount }, (_, offset) => {
                   const logicalIdx = scaledFirstIdx + offset;
-                  const targetRowIndex = matchedIndices[logicalIdx];
-                  const row = rowsById.get(targetRowIndex);
+                  const row = rowsByLogicalPos.get(logicalIdx);
                   const yPos = offset * rowHeight - scaledSubOffset;
 
                   return (
@@ -680,8 +647,7 @@ export function EnterpriseQuestionGrid({
               style={{ height: `${rowVirtualizer.getTotalSize()}px` }}
             >
               {virtualItems.map((virtualRow) => {
-                const targetRowIndex = matchedIndices[virtualRow.index];
-                const row = rowsById.get(targetRowIndex);
+                const row = rowsByLogicalPos.get(virtualRow.index);
 
                 return (
                   <div
@@ -729,11 +695,11 @@ export function EnterpriseQuestionGrid({
         <span>
           Khung nhìn: <strong>{formatNumber(displayStart)}</strong>–
           <strong>{formatNumber(displayEnd)}</strong> /{' '}
-          <strong>{formatNumber(totalMatched)}</strong> câu hỏi
+          <strong>{formatNumber(matchedCount)}</strong> câu hỏi
         </span>
         {isScaledMode && (
           <span className="scaled-badge">
-            Scaled Virtual Scroll đang bật (vượt giới hạn 33.5M px DOM của trình duyệt)
+            Scaled Virtual Scroll + Windowed Fetch (0 MB index trên Main Thread)
           </span>
         )}
       </div>

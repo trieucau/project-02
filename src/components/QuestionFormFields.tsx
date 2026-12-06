@@ -1,4 +1,6 @@
+import { Plus, Sigma, Sparkles, Trash2 } from 'lucide-react';
 import type { RefObject } from 'react';
+import { useRef, useState } from 'react';
 import {
   AUTHORS,
   BLOOM_OPTIONS,
@@ -22,6 +24,9 @@ import type {
   QuestionType,
 } from '../types/question';
 import { CONTENT_MAX_LENGTH } from '../utils/validation';
+import { MathEquationModal } from './editor/MathEquationModal';
+import { RichTextField } from './editor/RichTextField';
+import { SymbolQuickPalette } from './editor/SymbolQuickPalette';
 import { MathContent } from './MathContent';
 
 interface QuestionFormFieldsProps {
@@ -35,6 +40,8 @@ interface QuestionFormFieldsProps {
   ) => void;
 }
 
+const OPTION_LABELS = ['A', 'B', 'C', 'D', 'E', 'F'];
+
 export function QuestionFormFields({
   idPrefix,
   values,
@@ -42,6 +49,21 @@ export function QuestionFormFields({
   contentInputRef,
   onUpdateField,
 }: QuestionFormFieldsProps) {
+  const [mathModalState, setMathModalState] = useState<{
+    isOpen: boolean;
+    targetLabel: string;
+    onInsert: (snippet: string) => void;
+  }>({
+    isOpen: false,
+    targetLabel: '',
+    onInsert: () => {},
+  });
+
+  const [activeOptionPaletteIdx, setActiveOptionPaletteIdx] = useState<
+    number | null
+  >(null);
+  const optionInputRefs = useRef<(HTMLInputElement | null)[]>([]);
+
   const topicSuggestions = values.subject
     ? TOPICS_BY_SUBJECT[values.subject]
     : [];
@@ -50,11 +72,38 @@ export function QuestionFormFields({
     values.questionType === 'single_choice' ||
     values.questionType === 'multiple_choice';
 
+  const openMathModalFor = (
+    targetLabel: string,
+    onInsert: (snippet: string) => void,
+  ) => {
+    setMathModalState({
+      isOpen: true,
+      targetLabel,
+      onInsert,
+    });
+  };
+
   const handleOptionTextChange = (idx: number, text: string) => {
     const next = values.options.map((opt, i) =>
       i === idx ? { ...opt, text } : opt,
     );
     onUpdateField('options', next);
+  };
+
+  const insertIntoOption = (idx: number, snippet: string) => {
+    const currentText = values.options[idx]?.text ?? '';
+    const el = optionInputRefs.current[idx];
+    if (!el) {
+      handleOptionTextChange(
+        idx,
+        `${currentText}${currentText ? ' ' : ''}${snippet}`,
+      );
+      return;
+    }
+    const start = el.selectionStart ?? currentText.length;
+    const end = el.selectionEnd ?? currentText.length;
+    const nextText = `${currentText.slice(0, start)}${snippet}${currentText.slice(end)}`;
+    handleOptionTextChange(idx, nextText);
   };
 
   const handleToggleCorrectOption = (idx: number) => {
@@ -67,37 +116,45 @@ export function QuestionFormFields({
     onUpdateField('options', next);
   };
 
+  const handleAddOption = () => {
+    if (values.options.length >= OPTION_LABELS.length) {
+      return;
+    }
+    const nextLabel = OPTION_LABELS[values.options.length];
+    onUpdateField('options', [
+      ...values.options,
+      { label: nextLabel, text: '', isCorrect: false },
+    ]);
+  };
+
+  const handleRemoveOption = (idx: number) => {
+    if (values.options.length <= 2) {
+      return;
+    }
+    const filtered = values.options
+      .filter((_, i) => i !== idx)
+      .map((opt, i) => ({ ...opt, label: OPTION_LABELS[i] }));
+    onUpdateField('options', filtered);
+    if (activeOptionPaletteIdx === idx) {
+      setActiveOptionPaletteIdx(null);
+    }
+  };
+
   return (
     <div className="form-fields-stack">
-      <div className="form-field">
-        <label htmlFor={`${idPrefix}-content`} className="field-label">
-          Nội dung câu hỏi (hỗ trợ LaTeX `$...$`) <span className="required-mark">*</span>
-        </label>
-        <textarea
-          ref={contentInputRef}
-          id={`${idPrefix}-content`}
-          rows={3}
-          maxLength={CONTENT_MAX_LENGTH + 50}
-          className={`control-textarea${errors.content ? ' control-invalid' : ''}`}
-          placeholder="Nhập nội dung câu hỏi (VD: Tìm nghiệm của phương trình $x^2 - 5x + 6 = 0$)..."
-          value={values.content}
-          aria-required="true"
-          aria-invalid={Boolean(errors.content)}
-          aria-describedby={errors.content ? `${idPrefix}-err-content` : undefined}
-          onChange={(e) => onUpdateField('content', e.target.value)}
-        />
-        {errors.content && (
-          <p id={`${idPrefix}-err-content`} className="field-error" role="alert">
-            {errors.content}
-          </p>
-        )}
-        {values.content.includes('$') && (
-          <div className="math-preview-box">
-            <span className="math-preview-label">Xem trước công thức:</span>
-            <MathContent text={values.content} />
-          </div>
-        )}
-      </div>
+      <RichTextField
+        id={`${idPrefix}-content`}
+        label="Nội dung câu hỏi"
+        required
+        value={values.content}
+        placeholder="Nhập nội dung câu hỏi hoặc dùng CKEditor / MathLive / Ký hiệu nhanh..."
+        error={errors.content}
+        rows={3}
+        maxLength={CONTENT_MAX_LENGTH + 200}
+        textareaRef={contentInputRef}
+        onChange={(val) => onUpdateField('content', val)}
+        onOpenMathModal={(cb) => openMathModalFor('Nội dung câu hỏi', cb)}
+      />
 
       <div className="form-row">
         <div className="form-field">
@@ -305,31 +362,104 @@ export function QuestionFormFields({
 
       {isChoiceType && (
         <div className="form-field">
-          <span className="field-label">
-            Phương án trả lời (chọn đáp án đúng)
-          </span>
+          <div className="rich-field-header">
+            <span className="field-label">
+              Phương án trả lời (hỗ trợ MathLive & Ký hiệu nhanh cho từng đáp án)
+            </span>
+            {values.options.length < OPTION_LABELS.length && (
+              <button
+                type="button"
+                className="btn-tool-pill"
+                onClick={handleAddOption}
+              >
+                <Plus size={13} aria-hidden="true" />
+                Thêm phương án
+              </button>
+            )}
+          </div>
+
           <div className="options-editor">
             {values.options.map((opt, idx) => (
-              <div key={opt.label} className="option-editor-row">
-                <input
-                  type={
-                    values.questionType === 'single_choice'
-                      ? 'radio'
-                      : 'checkbox'
-                  }
-                  name={`${idPrefix}-correct-opt`}
-                  aria-label={`Đáp án ${opt.label} là đúng`}
-                  checked={opt.isCorrect}
-                  onChange={() => handleToggleCorrectOption(idx)}
-                />
-                <span className="option-label-chip">{opt.label}</span>
-                <input
-                  type="text"
-                  className="control-input"
-                  placeholder={`Nội dung phương án ${opt.label}...`}
-                  value={opt.text}
-                  onChange={(e) => handleOptionTextChange(idx, e.target.value)}
-                />
+              <div key={opt.label} className="option-card">
+                <div className="option-editor-row">
+                  <input
+                    type={
+                      values.questionType === 'single_choice'
+                        ? 'radio'
+                        : 'checkbox'
+                    }
+                    name={`${idPrefix}-correct-opt`}
+                    aria-label={`Đáp án ${opt.label} là đúng`}
+                    checked={opt.isCorrect}
+                    onChange={() => handleToggleCorrectOption(idx)}
+                  />
+                  <span className="option-label-chip">{opt.label}</span>
+                  <input
+                    ref={(el) => {
+                      optionInputRefs.current[idx] = el;
+                    }}
+                    type="text"
+                    className="control-input"
+                    aria-label={`Nội dung phương án ${opt.label}`}
+                    placeholder={`Nội dung phương án ${opt.label} (VD: $\\frac{1}{2}$ hoặc $\\ce{H2O}$)...`}
+                    value={opt.text}
+                    onChange={(e) => handleOptionTextChange(idx, e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn-option-tool"
+                    title={`Chèn công thức MathLive vào phương án ${opt.label}`}
+                    aria-label={`Chèn công thức vào phương án ${opt.label}`}
+                    onClick={() =>
+                      openMathModalFor(`Phương án ${opt.label}`, (snippet) =>
+                        insertIntoOption(idx, snippet),
+                      )
+                    }
+                  >
+                    <Sigma size={14} />
+                  </button>
+                  <button
+                    type="button"
+                    className={`btn-option-tool${
+                      activeOptionPaletteIdx === idx
+                        ? ' btn-option-tool--active'
+                        : ''
+                    }`}
+                    title={`Ký hiệu nhanh cho phương án ${opt.label}`}
+                    aria-label={`Ký hiệu nhanh cho phương án ${opt.label}`}
+                    onClick={() =>
+                      setActiveOptionPaletteIdx((prev) =>
+                        prev === idx ? null : idx,
+                      )
+                    }
+                  >
+                    <Sparkles size={14} />
+                  </button>
+                  {values.options.length > 2 && (
+                    <button
+                      type="button"
+                      className="btn-option-tool btn-option-tool--danger"
+                      title={`Xóa phương án ${opt.label}`}
+                      aria-label={`Xóa phương án ${opt.label}`}
+                      onClick={() => handleRemoveOption(idx)}
+                    >
+                      <Trash2 size={14} />
+                    </button>
+                  )}
+                </div>
+
+                {activeOptionPaletteIdx === idx && (
+                  <SymbolQuickPalette
+                    compact
+                    onInsert={(snippet) => insertIntoOption(idx, snippet)}
+                  />
+                )}
+
+                {opt.text.includes('$') && (
+                  <div className="option-math-preview">
+                    <MathContent text={opt.text} />
+                  </div>
+                )}
               </div>
             ))}
           </div>
@@ -401,19 +531,24 @@ export function QuestionFormFields({
         </div>
       </div>
 
-      <div className="form-field">
-        <label htmlFor={`${idPrefix}-explanation`} className="field-label">
-          Lời giải / Hướng dẫn chấm
-        </label>
-        <textarea
-          id={`${idPrefix}-explanation`}
-          rows={2}
-          className="control-textarea"
-          placeholder="Nhập lời giải chi tiết (tùy chọn)..."
-          value={values.explanation}
-          onChange={(e) => onUpdateField('explanation', e.target.value)}
-        />
-      </div>
+      <RichTextField
+        id={`${idPrefix}-explanation`}
+        label="Lời giải / Hướng dẫn chấm"
+        value={values.explanation}
+        placeholder="Nhập lời giải chi tiết (hỗ trợ CKEditor 5, MathLive & Ký hiệu nhanh)..."
+        rows={2}
+        onChange={(val) => onUpdateField('explanation', val)}
+        onOpenMathModal={(cb) => openMathModalFor('Lời giải chi tiết', cb)}
+      />
+
+      <MathEquationModal
+        isOpen={mathModalState.isOpen}
+        targetLabel={mathModalState.targetLabel}
+        onClose={() =>
+          setMathModalState((prev) => ({ ...prev, isOpen: false }))
+        }
+        onInsert={mathModalState.onInsert}
+      />
     </div>
   );
 }

@@ -16,6 +16,7 @@ import type {
   QuestionSubject,
   QuestionType,
 } from '../types/question';
+import { stripHtmlToText } from './mathRenderer';
 
 export const CONTENT_MIN_LENGTH = 10;
 export const CONTENT_MAX_LENGTH = 1000;
@@ -26,7 +27,7 @@ export function validateQuestionForm(
   values: QuestionFormValues,
 ): QuestionFormErrors {
   const errors: QuestionFormErrors = {};
-  const trimmedContent = values.content.trim();
+  const trimmedContent = stripHtmlToText(values.content);
 
   if (!trimmedContent) {
     errors.content = 'Vui lòng nhập nội dung câu hỏi.';

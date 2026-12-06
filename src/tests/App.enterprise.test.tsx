@@ -52,13 +52,17 @@ describe('Enterprise Question Bank UI Integration', () => {
 
     // 1. Mở Dialog thêm mới & kiểm tra validation khi bỏ trống
     await user.click(screen.getByRole('button', { name: /Thêm mới/i }));
-    const dialog = screen.getByRole('dialog', { name: /Thêm mới câu hỏi/i });
+    const dialog = await screen.findByRole(
+      'dialog',
+      { name: /Thêm mới câu hỏi/i },
+      { timeout: 4000 },
+    );
     await user.click(within(dialog).getByRole('button', { name: 'Lưu' }));
     expect(
       within(dialog).getByText('Vui lòng nhập nội dung câu hỏi.'),
     ).toBeInTheDocument();
 
-    // 2. Nhập đầy đủ thông tin hợp lệ và Lưu
+    // 2. Nhập đầy đủ thông tin hợp lệ + chèn ký hiệu vào Phương án A qua nút Công thức MathLive
     await user.type(
       within(dialog).getByLabelText(/Nội dung câu hỏi/i),
       'Tìm giá trị nhỏ nhất của biểu thức $P = x + \\frac{4}{x}$ với $x > 0$.',
@@ -73,8 +77,30 @@ describe('Enterprise Question Bank UI Integration', () => {
     );
     await user.selectOptions(
       within(dialog).getByLabelText(/Loại câu hỏi/i),
-      'essay',
+      'single_choice',
     );
+
+    // Chèn công thức cho Phương án A qua MathEquationModal và chọn Phương án A đúng
+    await user.click(
+      within(dialog).getByRole('button', {
+        name: /Chèn công thức vào phương án A/i,
+      }),
+    );
+    const mathModal = screen.getByRole('dialog', {
+      name: /Trình soạn công thức trực quan/i,
+    });
+    await user.click(within(mathModal).getByRole('button', { name: 'Phân số' }));
+    await user.click(
+      within(mathModal).getByRole('button', { name: 'Chèn công thức' }),
+    );
+    await user.type(
+      within(dialog).getByLabelText(/Nội dung phương án B/i),
+      '$P = 8$',
+    );
+    await user.click(
+      within(dialog).getByRole('radio', { name: /Đáp án A là đúng/i }),
+    );
+
     await user.type(
       within(dialog).getByLabelText(/Chuyên đề/i),
       'Bất đẳng thức Cô-si',
@@ -104,9 +130,11 @@ describe('Enterprise Question Bank UI Integration', () => {
     await user.click(
       screen.getByRole('button', { name: /Xem chi tiết TOAN-12-00001001/i }),
     );
-    const drawer = screen.getByRole('dialog', {
-      name: /Chi tiết câu hỏi Q00001001/i,
-    });
+    const drawer = await screen.findByRole(
+      'dialog',
+      { name: /Chi tiết câu hỏi Q00001001/i },
+      { timeout: 4000 },
+    );
     expect(within(drawer).getByText('Bất đẳng thức Cô-si')).toBeInTheDocument();
 
     await user.click(within(drawer).getByRole('button', { name: /Nhân bản/i }));

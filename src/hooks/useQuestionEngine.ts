@@ -51,10 +51,11 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
     end: number;
   }>({ start: 0, end: 35 });
 
-  const [matchedIndices, setMatchedIndices] = useState<Int32Array>(
-    () => new Int32Array(0),
-  );
-  const [rowsByIndex, setRowsByIndex] = useState<Record<number, Question>>({});
+  // Main Thread KHÔNG giữ Int32Array(10M) — chỉ giữ tổng matchedCount + ~35 dòng đang xem!
+  const [matchedCount, setMatchedCount] = useState(0);
+  const [queryRevision, setQueryRevision] = useState(0);
+  const [windowStart, setWindowStart] = useState(0);
+  const [windowRows, setWindowRows] = useState<Question[]>([]);
   const [selectedMap, setSelectedMap] = useState<Record<number, boolean>>({});
   const [facetCounts, setFacetCounts] = useState<FacetCounts | null>(null);
   const [telemetry, setTelemetry] = useState<EngineTelemetry>(INITIAL_TELEMETRY);
@@ -69,7 +70,7 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
   const fallbackEngineRef = useRef<QuestionEngine | null>(null);
   const requestIdRef = useRef(0);
   const latestQueryIdRef = useRef(0);
-  const latestRowsIdRef = useRef(0);
+  const latestWindowIdRef = useRef(0);
   const filtersRef = useRef(filters);
   const sortFieldRef = useRef(sortField);
   const sortDirectionRef = useRef(sortDirection);
@@ -103,215 +104,238 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
     return requestIdRef.current;
   };
 
-  const dispatchToEngine = useCallback((req: WorkerRequest) => {
-    if (workerRef.current) {
-      workerRef.current.postMessage(req);
-      return;
-    }
+  const dispatchToEngine = useCallback(
+    (req: WorkerRequest) => {
+      if (workerRef.current) {
+        workerRef.current.postMessage(req);
+        return;
+      }
 
-    // Fallback đồng bộ/microtask trong môi trường không có Worker (VD: jsdom tests)
-    const engine =
-      fallbackEngineRef.current ??
-      (fallbackEngineRef.current = new QuestionEngine());
+      const engine =
+        fallbackEngineRef.current ??
+        (fallbackEngineRef.current = new QuestionEngine());
 
-    queueMicrotask(() => {
-      switch (req.type) {
-        case 'INIT': {
-          engine.initDataset(req.count, (percent) => {
-            setBuildProgress(percent);
-          });
-          setIsBuilding(false);
-          setBuildProgress(100);
-          const qRes = engine.query(
-            filtersRef.current,
-            sortFieldRef.current,
-            sortDirectionRef.current,
-          );
-          setMatchedIndices(qRes.indices);
-          setFacetCounts(qRes.facetCounts);
-          setTelemetry(qRes.telemetry);
-          break;
-        }
-        case 'QUERY': {
-          const qRes = engine.query(req.filters, req.sortField, req.sortDirection);
-          if (req.requestId === latestQueryIdRef.current) {
-            setMatchedIndices(qRes.indices);
+      queueMicrotask(() => {
+        switch (req.type) {
+          case 'INIT': {
+            engine.initDataset(req.count, (percent) => {
+              setBuildProgress(percent);
+            });
+            setIsBuilding(false);
+            setBuildProgress(100);
+            const qRes = engine.query(
+              filtersRef.current,
+              sortFieldRef.current,
+              sortDirectionRef.current,
+            );
+            setMatchedCount(qRes.matchedRecords);
+            setQueryRevision((r) => r + 1);
             setFacetCounts(qRes.facetCounts);
             setTelemetry(qRes.telemetry);
-            setIsQuerying(false);
+            break;
           }
-          break;
-        }
-        case 'GET_ROWS': {
-          if (req.requestId === latestRowsIdRef.current) {
-            const rows = engine.getRows(req.indices);
-            const nextMap: Record<number, Question> = {};
-            for (const row of rows) {
-              nextMap[row.rowIndex] = row;
-            }
-            setRowsByIndex(nextMap);
-            setSelectedMap(engine.getSelectedRowSet(req.indices));
-          }
-          break;
-        }
-        case 'ADD_QUESTION': {
-          const created = engine.addQuestion(req.input);
-          const qRes = engine.query(
-            filtersRef.current,
-            sortFieldRef.current,
-            sortDirectionRef.current,
-          );
-          setMatchedIndices(qRes.indices);
-          setFacetCounts(qRes.facetCounts);
-          setTelemetry(qRes.telemetry);
-          showToast(`Đã thêm câu hỏi ${created.code}.`);
-          break;
-        }
-        case 'UPDATE_QUESTION': {
-          const updated = engine.updateQuestion(req.rowIndex, req.input);
-          const qRes = engine.query(
-            filtersRef.current,
-            sortFieldRef.current,
-            sortDirectionRef.current,
-          );
-          setMatchedIndices(qRes.indices);
-          setFacetCounts(qRes.facetCounts);
-          setTelemetry(qRes.telemetry);
-          showToast(`Đã cập nhật câu hỏi ${updated.code}.`);
-          break;
-        }
-        case 'CLONE_QUESTION': {
-          const cloned = engine.cloneAsNewVersion(req.rowIndex);
-          const qRes = engine.query(
-            filtersRef.current,
-            sortFieldRef.current,
-            sortDirectionRef.current,
-          );
-          setMatchedIndices(qRes.indices);
-          setFacetCounts(qRes.facetCounts);
-          setTelemetry(qRes.telemetry);
-          showToast(
-            `Đã tạo phiên bản v${cloned.version} (${cloned.code}) ở trạng thái Bản nháp.`,
-            'info',
-          );
-          break;
-        }
-        case 'DELETE_ROWS': {
-          const count = engine.deleteRows(req.rowIndices);
-          const qRes = engine.query(
-            filtersRef.current,
-            sortFieldRef.current,
-            sortDirectionRef.current,
-          );
-          setMatchedIndices(qRes.indices);
-          setFacetCounts(qRes.facetCounts);
-          setTelemetry(qRes.telemetry);
-          if (count > 0) {
-            showToast(`Đã xóa ${count.toLocaleString('vi-VN')} câu hỏi.`, 'warning', true);
-          }
-          break;
-        }
-        case 'UNDO_DELETE': {
-          const count = engine.undoLastDelete();
-          const qRes = engine.query(
-            filtersRef.current,
-            sortFieldRef.current,
-            sortDirectionRef.current,
-          );
-          setMatchedIndices(qRes.indices);
-          setFacetCounts(qRes.facetCounts);
-          setTelemetry(qRes.telemetry);
-          if (count > 0) {
-            showToast(`Đã khôi phục ${count.toLocaleString('vi-VN')} câu hỏi.`, 'info');
-          }
-          break;
-        }
-        case 'TOGGLE_SELECT': {
-          engine.toggleRowSelection(req.rowIndex);
-          setSelectedMap(engine.getSelectedRowSet(req.visibleIndices));
-          setTelemetry((prev) => ({
-            ...prev,
-            selectedCount: engine.getTelemetry(prev.matchedRecords).selectedCount,
-          }));
-          break;
-        }
-        case 'SELECT_ROWS': {
-          engine.selectRows(req.rowIndices, req.selected);
-          setSelectedMap(engine.getSelectedRowSet(req.visibleIndices));
-          setTelemetry((prev) => ({
-            ...prev,
-            selectedCount: engine.getTelemetry(prev.matchedRecords).selectedCount,
-          }));
-          break;
-        }
-        case 'SELECT_ALL_MATCHED': {
-          engine.selectAllMatched();
-          setSelectedMap(engine.getSelectedRowSet(req.visibleIndices));
-          setTelemetry((prev) => ({
-            ...prev,
-            selectedCount: engine.getTelemetry(prev.matchedRecords).selectedCount,
-          }));
-          break;
-        }
-        case 'CLEAR_SELECTION': {
-          engine.clearSelection();
-          setSelectedMap({});
-          setTelemetry((prev) => ({ ...prev, selectedCount: 0 }));
-          break;
-        }
-        case 'BULK_UPDATE_STATUS': {
-          const count = engine.bulkUpdateStatus(req.status);
-          const qRes = engine.query(
-            filtersRef.current,
-            sortFieldRef.current,
-            sortDirectionRef.current,
-          );
-          setMatchedIndices(qRes.indices);
-          setFacetCounts(qRes.facetCounts);
-          setTelemetry(qRes.telemetry);
-          showToast(
-            `Đã cập nhật trạng thái cho ${count.toLocaleString('vi-VN')} câu hỏi.`,
-          );
-          break;
-        }
-        case 'BULK_UPDATE_DIFFICULTY': {
-          const count = engine.bulkUpdateDifficulty(req.difficulty);
-          const qRes = engine.query(
-            filtersRef.current,
-            sortFieldRef.current,
-            sortDirectionRef.current,
-          );
-          setMatchedIndices(qRes.indices);
-          setFacetCounts(qRes.facetCounts);
-          setTelemetry(qRes.telemetry);
-          showToast(
-            `Đã cập nhật độ khó cho ${count.toLocaleString('vi-VN')} câu hỏi.`,
-          );
-          break;
-        }
-        case 'BULK_DELETE': {
-          const count = engine.bulkDeleteSelected();
-          const qRes = engine.query(
-            filtersRef.current,
-            sortFieldRef.current,
-            sortDirectionRef.current,
-          );
-          setMatchedIndices(qRes.indices);
-          setFacetCounts(qRes.facetCounts);
-          setTelemetry(qRes.telemetry);
-          setSelectedMap({});
-          if (count > 0) {
-            showToast(
-              `Đã xóa hàng loạt ${count.toLocaleString('vi-VN')} câu hỏi.`,
-              'warning',
-              true,
+          case 'QUERY': {
+            const qRes = engine.query(
+              req.filters,
+              req.sortField,
+              req.sortDirection,
             );
+            if (req.requestId === latestQueryIdRef.current) {
+              setMatchedCount(qRes.matchedRecords);
+              setQueryRevision((r) => r + 1);
+              setFacetCounts(qRes.facetCounts);
+              setTelemetry(qRes.telemetry);
+              setIsQuerying(false);
+            }
+            break;
           }
-          break;
+          case 'GET_WINDOW': {
+            if (req.requestId === latestWindowIdRef.current) {
+              const win = engine.getWindow(req.start, req.end);
+              setWindowStart(req.start);
+              setWindowRows(win.rows);
+              setSelectedMap(win.selectedMap);
+            }
+            break;
+          }
+          case 'ADD_QUESTION': {
+            const created = engine.addQuestion(req.input);
+            const qRes = engine.query(
+              filtersRef.current,
+              sortFieldRef.current,
+              sortDirectionRef.current,
+            );
+            setMatchedCount(qRes.matchedRecords);
+            setQueryRevision((r) => r + 1);
+            setFacetCounts(qRes.facetCounts);
+            setTelemetry(qRes.telemetry);
+            showToast(`Đã thêm câu hỏi ${created.code}.`);
+            break;
+          }
+          case 'UPDATE_QUESTION': {
+            const updated = engine.updateQuestion(req.rowIndex, req.input);
+            const qRes = engine.query(
+              filtersRef.current,
+              sortFieldRef.current,
+              sortDirectionRef.current,
+            );
+            setMatchedCount(qRes.matchedRecords);
+            setQueryRevision((r) => r + 1);
+            setFacetCounts(qRes.facetCounts);
+            setTelemetry(qRes.telemetry);
+            showToast(`Đã cập nhật câu hỏi ${updated.code}.`);
+            break;
+          }
+          case 'CLONE_QUESTION': {
+            const cloned = engine.cloneAsNewVersion(req.rowIndex);
+            const qRes = engine.query(
+              filtersRef.current,
+              sortFieldRef.current,
+              sortDirectionRef.current,
+            );
+            setMatchedCount(qRes.matchedRecords);
+            setQueryRevision((r) => r + 1);
+            setFacetCounts(qRes.facetCounts);
+            setTelemetry(qRes.telemetry);
+            showToast(
+              `Đã tạo phiên bản v${cloned.version} (${cloned.code}) ở trạng thái Bản nháp.`,
+              'info',
+            );
+            break;
+          }
+          case 'DELETE_ROWS': {
+            const count = engine.deleteRows(req.rowIndices);
+            const qRes = engine.query(
+              filtersRef.current,
+              sortFieldRef.current,
+              sortDirectionRef.current,
+            );
+            setMatchedCount(qRes.matchedRecords);
+            setQueryRevision((r) => r + 1);
+            setFacetCounts(qRes.facetCounts);
+            setTelemetry(qRes.telemetry);
+            if (count > 0) {
+              showToast(
+                `Đã xóa ${count.toLocaleString('vi-VN')} câu hỏi.`,
+                'warning',
+                true,
+              );
+            }
+            break;
+          }
+          case 'UNDO_DELETE': {
+            const count = engine.undoLastDelete();
+            const qRes = engine.query(
+              filtersRef.current,
+              sortFieldRef.current,
+              sortDirectionRef.current,
+            );
+            setMatchedCount(qRes.matchedRecords);
+            setQueryRevision((r) => r + 1);
+            setFacetCounts(qRes.facetCounts);
+            setTelemetry(qRes.telemetry);
+            if (count > 0) {
+              showToast(
+                `Đã khôi phục ${count.toLocaleString('vi-VN')} câu hỏi.`,
+                'info',
+              );
+            }
+            break;
+          }
+          case 'TOGGLE_SELECT': {
+            engine.toggleRowSelection(req.rowIndex);
+            setSelectedMap(engine.getSelectedRowSet(req.visibleIndices));
+            setTelemetry((prev) => ({
+              ...prev,
+              selectedCount: engine.getTelemetry(prev.matchedRecords)
+                .selectedCount,
+            }));
+            break;
+          }
+          case 'SELECT_ROWS': {
+            engine.selectRows(req.rowIndices, req.selected);
+            setSelectedMap(engine.getSelectedRowSet(req.visibleIndices));
+            setTelemetry((prev) => ({
+              ...prev,
+              selectedCount: engine.getTelemetry(prev.matchedRecords)
+                .selectedCount,
+            }));
+            break;
+          }
+          case 'SELECT_ALL_MATCHED': {
+            engine.selectAllMatched();
+            setSelectedMap(engine.getSelectedRowSet(req.visibleIndices));
+            setTelemetry((prev) => ({
+              ...prev,
+              selectedCount: engine.getTelemetry(prev.matchedRecords)
+                .selectedCount,
+            }));
+            break;
+          }
+          case 'CLEAR_SELECTION': {
+            engine.clearSelection();
+            setSelectedMap({});
+            setTelemetry((prev) => ({ ...prev, selectedCount: 0 }));
+            break;
+          }
+          case 'BULK_UPDATE_STATUS': {
+            const count = engine.bulkUpdateStatus(req.status);
+            const qRes = engine.query(
+              filtersRef.current,
+              sortFieldRef.current,
+              sortDirectionRef.current,
+            );
+            setMatchedCount(qRes.matchedRecords);
+            setQueryRevision((r) => r + 1);
+            setFacetCounts(qRes.facetCounts);
+            setTelemetry(qRes.telemetry);
+            showToast(
+              `Đã cập nhật trạng thái cho ${count.toLocaleString('vi-VN')} câu hỏi.`,
+            );
+            break;
+          }
+          case 'BULK_UPDATE_DIFFICULTY': {
+            const count = engine.bulkUpdateDifficulty(req.difficulty);
+            const qRes = engine.query(
+              filtersRef.current,
+              sortFieldRef.current,
+              sortDirectionRef.current,
+            );
+            setMatchedCount(qRes.matchedRecords);
+            setQueryRevision((r) => r + 1);
+            setFacetCounts(qRes.facetCounts);
+            setTelemetry(qRes.telemetry);
+            showToast(
+              `Đã cập nhật độ khó cho ${count.toLocaleString('vi-VN')} câu hỏi.`,
+            );
+            break;
+          }
+          case 'BULK_DELETE': {
+            const count = engine.bulkDeleteSelected();
+            const qRes = engine.query(
+              filtersRef.current,
+              sortFieldRef.current,
+              sortDirectionRef.current,
+            );
+            setMatchedCount(qRes.matchedRecords);
+            setQueryRevision((r) => r + 1);
+            setFacetCounts(qRes.facetCounts);
+            setTelemetry(qRes.telemetry);
+            setSelectedMap({});
+            if (count > 0) {
+              showToast(
+                `Đã xóa hàng loạt ${count.toLocaleString('vi-VN')} câu hỏi.`,
+                'warning',
+                true,
+              );
+            }
+            break;
+          }
         }
-      }
-    });
-  }, [showToast]);
+      });
+    },
+    [showToast],
+  );
 
   const runQuery = useCallback(
     (
@@ -333,11 +357,10 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
     [dispatchToEngine],
   );
 
-  // Khởi tạo Worker & nạp dữ liệu theo datasetSize
   useEffect(() => {
     setIsBuilding(true);
     setBuildProgress(0);
-    setRowsByIndex({});
+    setWindowRows([]);
     setSelectedMap({});
 
     if (typeof Worker !== 'undefined') {
@@ -370,24 +393,21 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
             if (msg.requestId !== latestQueryIdRef.current) {
               return;
             }
-            const indices = new Int32Array(msg.indicesBuffer);
             startTransition(() => {
-              setMatchedIndices(indices);
+              setMatchedCount(msg.matchedRecords);
+              setQueryRevision((r) => r + 1);
               setFacetCounts(msg.facetCounts);
               setTelemetry(msg.telemetry);
               setIsQuerying(false);
             });
             break;
           }
-          case 'ROWS_DONE': {
-            if (msg.requestId !== latestRowsIdRef.current) {
+          case 'WINDOW_DONE': {
+            if (msg.requestId !== latestWindowIdRef.current) {
               return;
             }
-            const nextMap: Record<number, Question> = {};
-            for (const row of msg.rows) {
-              nextMap[row.rowIndex] = row;
-            }
-            setRowsByIndex(nextMap);
+            setWindowStart(msg.start);
+            setWindowRows(msg.rows);
             setSelectedMap(msg.selectedMap);
             break;
           }
@@ -463,34 +483,22 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
     return undefined;
   }, [datasetSize, dispatchToEngine, runQuery, showToast]);
 
-  // Tính toán dải index đang cần hydrate (Virtual viewport hoặc Trang hiện tại)
-  const totalMatched = matchedIndices.length;
-  const totalPages = Math.max(1, Math.ceil(totalMatched / pageSize));
+  const totalPages = Math.max(1, Math.ceil(matchedCount / pageSize));
   const safePageIndex = Math.min(pageIndex, totalPages - 1);
 
-  const activeWindowIndices = useMemo(() => {
-    if (totalMatched === 0) {
-      return [];
+  const requestedWindow = useMemo(() => {
+    if (matchedCount === 0) {
+      return { start: 0, end: 0 };
     }
-
-    let start = 0;
-    let end = 0;
     if (viewMode === 'paginated') {
-      start = safePageIndex * pageSize;
-      end = Math.min(totalMatched, start + pageSize);
-    } else {
-      start = Math.max(0, Math.min(virtualRange.start, totalMatched - 1));
-      end = Math.min(totalMatched, Math.max(start + 1, virtualRange.end));
+      const start = safePageIndex * pageSize;
+      return { start, end: Math.min(matchedCount, start + pageSize) };
     }
-
-    const slice: number[] = [];
-    for (let i = start; i < end; i++) {
-      slice.push(matchedIndices[i]);
-    }
-    return slice;
+    const start = Math.max(0, Math.min(virtualRange.start, matchedCount - 1));
+    const end = Math.min(matchedCount, Math.max(start + 1, virtualRange.end));
+    return { start, end };
   }, [
-    matchedIndices,
-    totalMatched,
+    matchedCount,
     viewMode,
     safePageIndex,
     pageSize,
@@ -498,24 +506,35 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
     virtualRange.end,
   ]);
 
-  // Hydrate các dòng đang hiển thị từ Worker/Engine
   useEffect(() => {
     if (isBuilding) {
       return;
     }
-    if (activeWindowIndices.length === 0) {
-      setRowsByIndex({});
+    if (requestedWindow.end <= requestedWindow.start) {
+      setWindowRows([]);
       setSelectedMap({});
       return;
     }
     const id = nextId();
-    latestRowsIdRef.current = id;
+    latestWindowIdRef.current = id;
     dispatchToEngine({
-      type: 'GET_ROWS',
+      type: 'GET_WINDOW',
       requestId: id,
-      indices: activeWindowIndices,
+      start: requestedWindow.start,
+      end: requestedWindow.end,
     });
-  }, [activeWindowIndices, isBuilding, dispatchToEngine]);
+  }, [
+    requestedWindow.start,
+    requestedWindow.end,
+    queryRevision,
+    isBuilding,
+    dispatchToEngine,
+  ]);
+
+  const activeWindowIndices = useMemo(
+    () => windowRows.map((row) => row.rowIndex),
+    [windowRows],
+  );
 
   const updateFilters = useCallback(
     (updater: QuestionFilters | ((prev: QuestionFilters) => QuestionFilters)) => {
@@ -687,15 +706,6 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
     });
   }, [dispatchToEngine]);
 
-  const paginatedRows = useMemo(() => {
-    if (viewMode !== 'paginated') {
-      return [];
-    }
-    return activeWindowIndices
-      .map((idx) => rowsByIndex[idx])
-      .filter((row): row is Question => Boolean(row));
-  }, [viewMode, activeWindowIndices, rowsByIndex]);
-
   return {
     datasetSize,
     setDatasetSize,
@@ -713,9 +723,10 @@ export function useQuestionEngine(initialScale = DEFAULT_DATASET_SIZE) {
     setPageSize,
     goToPreviousPage,
     goToNextPage,
-    matchedIndices,
-    rowsByIndex,
-    paginatedRows,
+    matchedCount,
+    queryRevision,
+    windowStart,
+    windowRows,
     activeWindowIndices,
     setVirtualRange,
     selectedMap,

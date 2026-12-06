@@ -2,16 +2,16 @@ import { describe, expect, it } from 'vitest';
 import { EMPTY_FILTERS } from '../constants/question';
 import { QuestionEngine } from '../engine/QuestionEngine';
 
-describe('QuestionEngine — Benchmark & Operations trên 1.000.000 bản ghi', () => {
-  it('khởi tạo 1.000.000 bản ghi, lọc Bitset đa thuộc tính, tìm kiếm, sắp xếp, CRUD & Bulk Ops cực nhanh', () => {
+describe('QuestionEngine — Benchmark & Windowed Operations trên 1M & 10M bản ghi', () => {
+  it('khởi tạo 1.000.000 bản ghi, lọc Bitset, Windowed Fetch, tìm kiếm, sắp xếp, CRUD & Bulk Ops', () => {
     const engine = new QuestionEngine();
     engine.initDataset(1_000_000);
 
     const initTelemetry = engine.getTelemetry(1_000_000);
     expect(initTelemetry.totalRecords).toBe(1_000_000);
-    expect(initTelemetry.estimatedMemoryMb).toBeLessThan(80);
+    expect(initTelemetry.estimatedMemoryMb).toBeLessThan(25);
 
-    // 1. Lọc Bitset đa thuộc tính trên 1 triệu bản ghi
+    // 1. Lọc Bitset đa thuộc tính trên 1 triệu bản ghi (không cấp phát Int32Array 40MB)
     const multiFilterRes = engine.query(
       {
         ...EMPTY_FILTERS,
@@ -23,15 +23,13 @@ describe('QuestionEngine — Benchmark & Operations trên 1.000.000 bản ghi', 
       'rowIndex',
       'desc',
     );
-    expect(multiFilterRes.indices.length).toBeGreaterThan(0);
+    expect(multiFilterRes.matchedRecords).toBeGreaterThan(0);
     expect(multiFilterRes.telemetry.lastQueryTimeMs).toBeLessThan(100);
 
-    const sampleRows = engine.getRows(
-      Array.from(multiFilterRes.indices.subarray(0, 5)),
-    );
-    expect(sampleRows).toHaveLength(5);
+    const sampleWindow = engine.getWindow(0, 5);
+    expect(sampleWindow.rows).toHaveLength(5);
     expect(
-      sampleRows.every(
+      sampleWindow.rows.every(
         (r) =>
           r.subject === 'Toán học' &&
           r.gradeLevel === 'Lớp 12' &&
@@ -46,7 +44,7 @@ describe('QuestionEngine — Benchmark & Operations trên 1.000.000 bản ghi', 
       'rowIndex',
       'desc',
     );
-    expect(kwRes.indices.length).toBeGreaterThan(10_000);
+    expect(kwRes.matchedRecords).toBeGreaterThan(10_000);
     expect(kwRes.telemetry.lastQueryTimeMs).toBeLessThan(150);
 
     const idRes = engine.query(
@@ -54,17 +52,17 @@ describe('QuestionEngine — Benchmark & Operations trên 1.000.000 bản ghi', 
       'rowIndex',
       'desc',
     );
-    expect(idRes.indices.length).toBe(1);
-    const exactRow = engine.getRows([idRes.indices[0]])[0];
+    expect(idRes.matchedRecords).toBe(1);
+    const exactRow = engine.getWindow(0, 1).rows[0];
     expect(exactRow.id).toBe('Q00500000');
 
     // 3. Sắp xếp trên tập lọc
-    const sortRes = engine.query(
+    engine.query(
       { ...EMPTY_FILTERS, subjects: ['Vật lý'] },
       'correctRate',
       'desc',
     );
-    const topTwo = engine.getRows([sortRes.indices[0], sortRes.indices[1]]);
+    const topTwo = engine.getWindow(0, 2).rows;
     expect(topTwo[0].correctRate).toBeGreaterThanOrEqual(topTwo[1].correctRate);
 
     // 4. CRUD trên 1 triệu bản ghi: Thêm, Sửa, Nhân bản v2, Xóa & Hoàn tác
@@ -122,25 +120,30 @@ describe('QuestionEngine — Benchmark & Operations trên 1.000.000 bản ghi', 
     const bulkSelected = engine.getTelemetry(0).selectedCount;
     expect(bulkSelected).toBeGreaterThan(160_000);
 
-    const bulkUpdatedCount = engine.bulkUpdateStatus('piloting');
-    expect(bulkUpdatedCount).toBe(bulkSelected);
-
-    const bulkDeletedCount = engine.bulkDeleteSelected();
-    expect(bulkDeletedCount).toBe(bulkSelected);
+    expect(engine.bulkUpdateStatus('piloting')).toBe(bulkSelected);
+    expect(engine.bulkDeleteSelected()).toBe(bulkSelected);
     expect(engine.getActiveCount()).toBe(1_000_002 - bulkSelected);
 
-    const restoredCount = engine.undoLastDelete();
-    expect(restoredCount).toBe(bulkSelected);
+    expect(engine.undoLastDelete()).toBe(bulkSelected);
     expect(engine.getActiveCount()).toBe(1_000_002);
   });
 
-  it('xử lý thực tế quy mô 10.000.000 (10 triệu) bản ghi với Packed Bitset, tìm kiếm, CRUD & Bulk Ops ~1.66M dòng', () => {
+  it('xử lý thực tế quy mô 10.000.000 (10 triệu) bản ghi với RAM < 185 MB, Windowed Fetch & Bulk Ops ~1.66M dòng', () => {
     const engine = new QuestionEngine();
     engine.initDataset(10_000_000);
 
     const initTelemetry = engine.getTelemetry(10_000_000);
     expect(initTelemetry.totalRecords).toBe(10_000_000);
-    expect(initTelemetry.estimatedMemoryMb).toBeLessThan(260);
+    expect(initTelemetry.estimatedMemoryMb).toBeLessThan(185);
+
+    // Default query không lọc trên 10M dòng + rút cửa sổ cuối cùng (dòng thứ 10 triệu)
+    const allRes = engine.query(EMPTY_FILTERS, 'rowIndex', 'desc');
+    expect(allRes.matchedRecords).toBe(10_000_000);
+    expect(allRes.telemetry.lastQueryTimeMs).toBeLessThan(60);
+
+    const tailWindow = engine.getWindow(9_999_995, 10_000_000);
+    expect(tailWindow.rows).toHaveLength(5);
+    expect(tailWindow.rows[4].id).toBe('Q00000001');
 
     // Lọc đa thuộc tính trên 10 triệu bản ghi
     const multiFilterRes = engine.query(
@@ -154,7 +157,7 @@ describe('QuestionEngine — Benchmark & Operations trên 1.000.000 bản ghi', 
       'rowIndex',
       'desc',
     );
-    expect(multiFilterRes.indices.length).toBeGreaterThan(50_000);
+    expect(multiFilterRes.matchedRecords).toBeGreaterThan(50_000);
     expect(multiFilterRes.telemetry.lastQueryTimeMs).toBeLessThan(350);
 
     // Tìm chính xác dòng thứ 10.000.000
@@ -163,10 +166,10 @@ describe('QuestionEngine — Benchmark & Operations trên 1.000.000 bản ghi', 
       'rowIndex',
       'desc',
     );
-    expect(idRes.indices.length).toBe(1);
-    expect(engine.getRows([idRes.indices[0]])[0].id).toBe('Q10000000');
+    expect(idRes.matchedRecords).toBe(1);
+    expect(engine.getWindow(0, 1).rows[0].id).toBe('Q10000000');
 
-    // Bulk Ops trên > 1.66 triệu bản ghi Ngữ văn (sau khi query giữ lastResultMask)
+    // Bulk Ops trên > 1.66 triệu bản ghi Ngữ văn
     engine.query(
       { ...EMPTY_FILTERS, subjects: ['Ngữ văn'] },
       'rowIndex',

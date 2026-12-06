@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { renderSafeMathHtml, stripHtmlToText } from '../utils/mathRenderer';
 import {
   CONTENT_MAX_LENGTH,
   hasValidationErrors,
@@ -95,5 +96,23 @@ describe('validateQuestionForm (v2 Enterprise)', () => {
     const errors = validateQuestionForm(VALID_FORM);
     expect(hasValidationErrors(errors)).toBe(false);
     expect(errors).toEqual({});
+  });
+
+  it('tách text từ HTML CKEditor khi validate và render an toàn công thức mhchem + chống XSS', () => {
+    const emptyHtmlErrors = validateQuestionForm({
+      ...VALID_FORM,
+      content: '<p>&nbsp;</p>',
+    });
+    expect(emptyHtmlErrors.content).toBe('Vui lòng nhập nội dung câu hỏi.');
+
+    expect(stripHtmlToText('<p>Tính <strong>giá trị</strong> $\\ce{H2O}$</p>')).toBe(
+      'Tính giá trị $\\ce{H2O}$',
+    );
+
+    const rendered = renderSafeMathHtml(
+      '<p>Phản ứng: $\\ce{2H2 + O2 -> 2H2O}$</p><script>alert(1)</script>',
+    );
+    expect(rendered).toContain('katex');
+    expect(rendered).not.toContain('<script>');
   });
 });

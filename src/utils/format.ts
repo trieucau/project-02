@@ -65,3 +65,17 @@ export function normalizeVietnamese(input: string): string {
     .toLowerCase()
     .trim();
 }
+
+/**
+ * Tách phần văn bản thuần từ nội dung HTML CKEditor để kiểm tra độ dài & lập chỉ mục tìm kiếm.
+ */
+export function stripHtmlToText(input: string): string {
+  return input
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/\s+/g, ' ')
+    .trim();
+}

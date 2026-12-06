@@ -4,12 +4,8 @@ import type { WorkerRequest, WorkerResponse } from './workerProtocol';
 const engine = new QuestionEngine();
 let activeInitId = 0;
 
-function post(message: WorkerResponse, transfer?: Transferable[]): void {
-  if (transfer && transfer.length > 0) {
-    self.postMessage(message, { transfer });
-  } else {
-    self.postMessage(message);
-  }
+function post(message: WorkerResponse): void {
+  self.postMessage(message);
 }
 
 self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
@@ -38,30 +34,27 @@ self.onmessage = async (event: MessageEvent<WorkerRequest>) => {
     }
 
     case 'QUERY': {
-      const { indices, facetCounts, telemetry } = engine.query(
+      const { matchedRecords, facetCounts, telemetry } = engine.query(
         req.filters,
         req.sortField,
         req.sortDirection,
       );
-      post(
-        {
-          type: 'QUERY_DONE',
-          requestId: req.requestId,
-          indicesBuffer: indices.buffer,
-          facetCounts,
-          telemetry,
-        },
-        [indices.buffer as ArrayBuffer],
-      );
+      post({
+        type: 'QUERY_DONE',
+        requestId: req.requestId,
+        matchedRecords,
+        facetCounts,
+        telemetry,
+      });
       break;
     }
 
-    case 'GET_ROWS': {
-      const rows = engine.getRows(req.indices);
-      const selectedMap = engine.getSelectedRowSet(req.indices);
+    case 'GET_WINDOW': {
+      const { rows, selectedMap } = engine.getWindow(req.start, req.end);
       post({
-        type: 'ROWS_DONE',
+        type: 'WINDOW_DONE',
         requestId: req.requestId,
+        start: req.start,
         rows,
         selectedMap,
       });

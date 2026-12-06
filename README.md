@@ -9,12 +9,12 @@
 * **React 18 + TypeScript (`strict: true`) + Vite:** Tận dụng `useTransition`, `useMemo`, `useCallback` và custom hook `useQuestionEngine`.
 * **TanStack Table v8 (`@tanstack/react-table`):** Quản lý cấu trúc cột, hiển thị/ẩn cột, sắp xếp, chọn dòng và Custom Cell Rendering theo tư duy controlled state tương đồng Kendo React Grid.
 * **TanStack Virtual (`@tanstack/react-virtual`) + Scaled Virtual Scroll:** Viewport virtualization cho chế độ **Cuộn ảo 10M dòng**; tự động chuyển sang **Scaled Virtual Windowing** khi chiều cao logic vượt giới hạn `~33.5M px` của trình duyệt Chrome (nén tọa độ thanh cuộn về `8M px` và bắt sự kiện `wheel` 1:1 pixel mượt 60 FPS), hỗ trợ chuyển đổi linh hoạt sang chế độ **Phân trang** (`10 / 25 / 50 / 100` dòng/trang).
-* **Web Worker + Bit-Packed Columnar + Bitset Engine (`Uint32Array`, `Int32Array`):**
-  * Nén 11 thuộc tính vào **1 `Uint32Array` (4 bytes/dòng)** giúp giảm tổng RAM 10 triệu bản ghi xuống ~190–230 MB.
-  * Chạy tách biệt khỏi Main Thread (`src/engine/questionEngine.worker.ts`) với `initDatasetAsync` theo từng chunk, truyền mảng chỉ mục khớp bằng **Zero-Copy Transferable `ArrayBuffer`**.
-  * Lọc kết hợp đa thuộc tính bằng phép toán bit `AND` trên Bitset (`~125 KB` mỗi thuộc tính cho 1 triệu bản ghi).
-  * Chỉ hydrate dữ liệu chi tiết cho đúng dải dòng đang hiển thị trên màn hình.
-* **KaTeX + DOMPurify:** Hiển thị công thức Toán/Lý/Hóa chuẩn xác và làm sạch HTML chống XSS.
+* **Web Worker + Ultra-Lean Packed Columnar + Windowed Bitset Engine (`Uint32Array`, `Int32Array`):**
+  * Nén 11 thuộc tính vào `packedMeta: Uint32Array` (4 bytes/dòng) và 4 chỉ số thống kê vào `packedStats: Uint32Array` (4 bytes/dòng) — tổng bộ nhớ **< 185 MB cho 10 triệu bản ghi**.
+  * Main Thread **không giữ `Int32Array(10M)` (40 MB)**; Worker dùng chỉ mục block (`resultBlockCounts`) và `GET_WINDOW` để chỉ hydrate đúng ~35 dòng đang hiển thị trong `< 0.05 ms`.
+* **CKEditor 5 + MathLive + KaTeX (`mhchem`) + DOMPurify:**
+  * Soạn thảo giàu định dạng (**CKEditor 5** GPL) cho Nội dung & Lời giải, kết hợp trình soạn công thức trực quan WYSIWYG (**MathLive** xuất LaTeX & MathML) và bảng ký hiệu nhanh cho **cả Nội dung lẫn từng Phương án A/B/C/D**.
+  * Tích hợp `katex/contrib/mhchem` (Toán/Lý/Hóa) và `DOMPurify` (chống XSS); tách chunk bằng `React.lazy()` và `manualChunks` để không tốn RAM khi chỉ xem bảng.
 * **IndexedDB (`src/utils/draftStorage.ts`):** Lưu bất đồng bộ bản nháp form Thêm mới và tùy chọn hiển thị bảng (mật độ dòng, cột ẩn/hiện, chế độ xem).
 * **Vitest + React Testing Library + `@testing-library/user-event`:** Kiểm thử tự động unit, integration và benchmark hiệu năng 1.000.000 bản ghi.
 
@@ -46,6 +46,10 @@
 ```text
 src/
 ├── components/
+│   ├── editor/
+│   │   ├── MathEquationModal.tsx   # Trình soạn công thức trực quan MathLive
+│   │   ├── RichTextField.tsx       # CKEditor 5 + preview KaTeX/mhchem
+│   │   └── SymbolQuickPalette.tsx  # Bảng chèn nhanh ký hiệu Toán/Lý/Hóa
 │   ├── Badges.tsx                  # Status, Bloom, Difficulty, Type badges
 │   ├── BulkActionBar.tsx           # Thanh thao tác hàng loạt
 │   ├── EnterpriseQuestionGrid.tsx  # TanStack Table + TanStack Virtual

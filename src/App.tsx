@@ -1,13 +1,23 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { BulkActionBar } from './components/BulkActionBar';
 import { EnterpriseQuestionGrid } from './components/EnterpriseQuestionGrid';
 import { FilterPanel } from './components/FilterPanel';
 import { GridToolbar } from './components/GridToolbar';
 import { Pagination } from './components/Pagination';
 import { PerformanceHud } from './components/PerformanceHud';
-import { QuestionDetailDrawer } from './components/QuestionDetailDrawer';
-import { QuestionFormDialog } from './components/QuestionFormDialog';
 import { ToastBanner } from './components/ToastBanner';
+
+const QuestionFormDialog = lazy(() =>
+  import('./components/QuestionFormDialog').then((m) => ({
+    default: m.QuestionFormDialog,
+  })),
+);
+
+const QuestionDetailDrawer = lazy(() =>
+  import('./components/QuestionDetailDrawer').then((m) => ({
+    default: m.QuestionDetailDrawer,
+  })),
+);
 import {
   DEFAULT_DATASET_SIZE,
   DEFAULT_VISIBLE_COLUMNS,
@@ -167,9 +177,10 @@ export function App({ initialDatasetSize = DEFAULT_DATASET_SIZE }: AppProps) {
           viewMode={engine.viewMode}
           density={density}
           visibleColumns={visibleColumns}
-          matchedIndices={engine.matchedIndices}
-          rowsByIndex={engine.rowsByIndex}
-          paginatedRows={engine.paginatedRows}
+          matchedCount={engine.matchedCount}
+          queryRevision={engine.queryRevision}
+          windowStart={engine.windowStart}
+          windowRows={engine.windowRows}
           activeWindowIndices={engine.activeWindowIndices}
           selectedMap={engine.selectedMap}
           sortField={engine.sortField}
@@ -195,19 +206,25 @@ export function App({ initialDatasetSize = DEFAULT_DATASET_SIZE }: AppProps) {
         )}
       </main>
 
-      <QuestionFormDialog
-        isOpen={isAddDialogOpen}
-        onClose={() => setIsAddDialogOpen(false)}
-        onSubmit={engine.addQuestion}
-      />
+      <Suspense fallback={null}>
+        {isAddDialogOpen && (
+          <QuestionFormDialog
+            isOpen={isAddDialogOpen}
+            onClose={() => setIsAddDialogOpen(false)}
+            onSubmit={engine.addQuestion}
+          />
+        )}
 
-      <QuestionDetailDrawer
-        question={selectedQuestion}
-        onClose={() => setSelectedQuestion(null)}
-        onUpdate={engine.updateQuestion}
-        onCloneVersion={engine.cloneQuestionVersion}
-        onDelete={engine.deleteQuestion}
-      />
+        {selectedQuestion && (
+          <QuestionDetailDrawer
+            question={selectedQuestion}
+            onClose={() => setSelectedQuestion(null)}
+            onUpdate={engine.updateQuestion}
+            onCloneVersion={engine.cloneQuestionVersion}
+            onDelete={engine.deleteQuestion}
+          />
+        )}
+      </Suspense>
 
       <ToastBanner
         toast={engine.toast}
