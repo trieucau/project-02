@@ -1,0 +1,136 @@
+import { describe, expect, it } from 'vitest';
+import { EMPTY_FILTERS } from '../constants/question';
+import { QuestionEngine } from '../engine/QuestionEngine';
+
+describe('QuestionEngine — Benchmark & Operations trên 1.000.000 bản ghi', () => {
+  it('khởi tạo 1.000.000 bản ghi, lọc Bitset đa thuộc tính, tìm kiếm, sắp xếp, CRUD & Bulk Ops cực nhanh', () => {
+    const engine = new QuestionEngine();
+    engine.initDataset(1_000_000);
+
+    const initTelemetry = engine.getTelemetry(1_000_000);
+    expect(initTelemetry.totalRecords).toBe(1_000_000);
+    expect(initTelemetry.estimatedMemoryMb).toBeLessThan(80);
+
+    // 1. Lọc Bitset đa thuộc tính trên 1 triệu bản ghi
+    const multiFilterRes = engine.query(
+      {
+        ...EMPTY_FILTERS,
+        subjects: ['Toán học'],
+        gradeLevels: ['Lớp 12'],
+        bloomLevels: ['Vận dụng'],
+        statuses: ['active'],
+      },
+      'rowIndex',
+      'desc',
+    );
+    expect(multiFilterRes.indices.length).toBeGreaterThan(0);
+    expect(multiFilterRes.telemetry.lastQueryTimeMs).toBeLessThan(100);
+
+    const sampleRows = engine.getRows(
+      Array.from(multiFilterRes.indices.subarray(0, 5)),
+    );
+    expect(sampleRows).toHaveLength(5);
+    expect(
+      sampleRows.every(
+        (r) =>
+          r.subject === 'Toán học' &&
+          r.gradeLevel === 'Lớp 12' &&
+          r.bloomLevel === 'Vận dụng' &&
+          r.status === 'active',
+      ),
+    ).toBe(true);
+
+    // 2. Tìm kiếm bỏ dấu tiếng Việt & theo ID trên 1 triệu bản ghi
+    const kwRes = engine.query(
+      { ...EMPTY_FILTERS, keyword: 'ham so' },
+      'rowIndex',
+      'desc',
+    );
+    expect(kwRes.indices.length).toBeGreaterThan(10_000);
+    expect(kwRes.telemetry.lastQueryTimeMs).toBeLessThan(150);
+
+    const idRes = engine.query(
+      { ...EMPTY_FILTERS, keyword: 'Q0500000' },
+      'rowIndex',
+      'desc',
+    );
+    expect(idRes.indices.length).toBe(1);
+    const exactRow = engine.getRows([idRes.indices[0]])[0];
+    expect(exactRow.id).toBe('Q0500000');
+
+    // 3. Sắp xếp trên tập lọc
+    const sortRes = engine.query(
+      { ...EMPTY_FILTERS, subjects: ['Vật lý'] },
+      'correctRate',
+      'desc',
+    );
+    const topTwo = engine.getRows([sortRes.indices[0], sortRes.indices[1]]);
+    expect(topTwo[0].correctRate).toBeGreaterThanOrEqual(topTwo[1].correctRate);
+
+    // 4. CRUD trên 1 triệu bản ghi: Thêm, Sửa, Nhân bản v2, Xóa & Hoàn tác
+    const added = engine.addQuestion({
+      content: 'Tính đạo hàm của hàm số $y = \\sin(2x) + e^{3x}$.',
+      questionType: 'single_choice',
+      subject: 'Toán học',
+      gradeLevel: 'Lớp 12',
+      topic: 'Hàm số & Cực trị',
+      bloomLevel: 'Thông hiểu',
+      difficulty: 'Trung bình',
+      status: 'active',
+      tags: ['dao-ham'],
+      options: [
+        { label: 'A', text: '$2\\cos(2x) + 3e^{3x}$', isCorrect: true },
+        { label: 'B', text: '$\\cos(2x) + e^{3x}$', isCorrect: false },
+      ],
+      explanation: 'Áp dụng đạo hàm hàm hợp.',
+      estimatedSeconds: 45,
+      author: 'Nguyễn Minh Anh',
+    });
+    expect(engine.getActiveCount()).toBe(1_000_001);
+    expect(added.id).toBe('Q1000001');
+
+    const updated = engine.updateQuestion(added.rowIndex, {
+      content: 'Tính đạo hàm cấp hai của hàm số $y = \\sin(2x) + e^{3x}$.',
+      questionType: 'single_choice',
+      subject: 'Toán học',
+      gradeLevel: 'Lớp 12',
+      topic: 'Hàm số & Cực trị',
+      bloomLevel: 'Vận dụng',
+      difficulty: 'Khó',
+      status: 'in_review',
+      tags: ['dao-ham-cap-2'],
+      options: added.options,
+      explanation: added.explanation,
+      estimatedSeconds: 75,
+      author: added.author,
+    });
+    expect(updated.difficulty).toBe('Khó');
+    expect(updated.status).toBe('in_review');
+
+    const cloned = engine.cloneAsNewVersion(added.rowIndex);
+    expect(cloned.version).toBe(2);
+    expect(cloned.status).toBe('draft');
+    expect(engine.getActiveCount()).toBe(1_000_002);
+
+    // 5. Bulk Operations trên hàng trăm nghìn bản ghi khớp bộ lọc
+    engine.query(
+      { ...EMPTY_FILTERS, subjects: ['Ngữ văn'] },
+      'rowIndex',
+      'desc',
+    );
+    engine.selectAllMatched();
+    const bulkSelected = engine.getTelemetry(0).selectedCount;
+    expect(bulkSelected).toBeGreaterThan(160_000);
+
+    const bulkUpdatedCount = engine.bulkUpdateStatus('piloting');
+    expect(bulkUpdatedCount).toBe(bulkSelected);
+
+    const bulkDeletedCount = engine.bulkDeleteSelected();
+    expect(bulkDeletedCount).toBe(bulkSelected);
+    expect(engine.getActiveCount()).toBe(1_000_002 - bulkSelected);
+
+    const restoredCount = engine.undoLastDelete();
+    expect(restoredCount).toBe(bulkSelected);
+    expect(engine.getActiveCount()).toBe(1_000_002);
+  });
+});

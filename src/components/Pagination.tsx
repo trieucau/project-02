@@ -1,8 +1,12 @@
+import { PAGE_SIZE_OPTIONS } from '../constants/question';
+import { formatNumber } from '../utils/format';
+
 interface PaginationProps {
   currentPage: number;
   totalPages: number;
   totalItems: number;
   pageSize: number;
+  onPageSizeChange: (size: number) => void;
   onPreviousPage: () => void;
   onNextPage: () => void;
 }
@@ -12,6 +16,7 @@ export function Pagination({
   totalPages,
   totalItems,
   pageSize,
+  onPageSizeChange,
   onPreviousPage,
   onNextPage,
 }: PaginationProps) {
@@ -23,8 +28,27 @@ export function Pagination({
   return (
     <nav className="pagination" aria-label="Phân trang danh sách câu hỏi">
       <div className="pagination-summary">
-        Hiển thị <strong>{startItem}</strong>–<strong>{endItem}</strong> trên tổng{' '}
-        <strong>{totalItems}</strong> câu hỏi
+        <span>
+          Hiển thị <strong>{formatNumber(startItem)}</strong>–
+          <strong>{formatNumber(endItem)}</strong> trên tổng{' '}
+          <strong>{formatNumber(totalItems)}</strong> câu hỏi
+        </span>
+
+        <label className="page-size-control">
+          <span>Số dòng:</span>
+          <select
+            aria-label="Số dòng mỗi trang"
+            className="control-select control-select--sm"
+            value={pageSize}
+            onChange={(e) => onPageSizeChange(Number(e.target.value))}
+          >
+            {PAGE_SIZE_OPTIONS.map((size) => (
+              <option key={size} value={size}>
+                {size} / trang
+              </option>
+            ))}
+          </select>
+        </label>
       </div>
 
       <div className="pagination-actions">
@@ -38,7 +62,8 @@ export function Pagination({
         </button>
 
         <span className="pagination-page-info" aria-live="polite">
-          Trang <strong>{currentPage}</strong> / <strong>{totalPages}</strong>
+          Trang <strong>{formatNumber(currentPage)}</strong> /{' '}
+          <strong>{formatNumber(totalPages)}</strong>
         </span>
 
         <button

@@ -6,26 +6,159 @@ export type QuestionSubject =
   | 'Sinh học'
   | 'Ngữ văn';
 
-export type QuestionStatus = 'active' | 'draft' | 'inactive';
+export type GradeLevel =
+  | 'Lớp 10'
+  | 'Lớp 11'
+  | 'Lớp 12'
+  | 'Đánh giá năng lực';
 
-export interface Question {
-  id: string;
-  content: string;
-  subject: QuestionSubject;
-  createdAt: string;
-  status: QuestionStatus;
+export type BloomLevel =
+  | 'Nhận biết'
+  | 'Thông hiểu'
+  | 'Vận dụng'
+  | 'Vận dụng cao';
+
+export type DifficultyLevel = 'Dễ' | 'Trung bình' | 'Khó' | 'Rất khó';
+
+export type QuestionType =
+  | 'single_choice'
+  | 'multiple_choice'
+  | 'true_false'
+  | 'fill_in_blank'
+  | 'essay';
+
+export type QuestionStatus =
+  | 'draft'
+  | 'in_review'
+  | 'active'
+  | 'piloting'
+  | 'archived';
+
+export interface QuestionOption {
+  label: string;
+  text: string;
+  isCorrect: boolean;
 }
 
-export interface NewQuestionInput {
+export interface Question {
+  rowIndex: number;
+  id: string;
+  code: string;
+  version: number;
+  questionType: QuestionType;
   content: string;
+  options: QuestionOption[];
+  explanation: string;
   subject: QuestionSubject;
+  gradeLevel: GradeLevel;
+  topic: string;
+  bloomLevel: BloomLevel;
+  difficulty: DifficultyLevel;
+  tags: string[];
+  usageCount: number;
+  correctRate: number;
+  discriminationIndex: number;
+  estimatedSeconds: number;
   status: QuestionStatus;
+  author: string;
+  reviewer: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface QuestionMutationInput {
+  content: string;
+  questionType: QuestionType;
+  subject: QuestionSubject;
+  gradeLevel: GradeLevel;
+  topic: string;
+  bloomLevel: BloomLevel;
+  difficulty: DifficultyLevel;
+  status: QuestionStatus;
+  tags: string[];
+  options: QuestionOption[];
+  explanation: string;
+  estimatedSeconds: number;
+  author: string;
 }
 
 export interface QuestionFormValues {
   content: string;
+  questionType: QuestionType | '';
   subject: QuestionSubject | '';
+  gradeLevel: GradeLevel | '';
+  topic: string;
+  bloomLevel: BloomLevel | '';
+  difficulty: DifficultyLevel | '';
   status: QuestionStatus | '';
+  tagsText: string;
+  options: QuestionOption[];
+  explanation: string;
+  estimatedSeconds: string;
+  author: string;
 }
 
-export type QuestionFormErrors = Partial<Record<keyof QuestionFormValues, string>>;
+export type QuestionFormErrors = Partial<
+  Record<
+    | 'content'
+    | 'questionType'
+    | 'subject'
+    | 'gradeLevel'
+    | 'topic'
+    | 'bloomLevel'
+    | 'difficulty'
+    | 'status'
+    | 'options'
+    | 'estimatedSeconds'
+    | 'author',
+    string
+  >
+>;
+
+export type QuestionSortField =
+  | 'rowIndex'
+  | 'createdAt'
+  | 'difficulty'
+  | 'bloomLevel'
+  | 'correctRate'
+  | 'usageCount';
+
+export type SortDirection = 'asc' | 'desc';
+
+export interface QuestionFilters {
+  keyword: string;
+  subjects: QuestionSubject[];
+  gradeLevels: GradeLevel[];
+  bloomLevels: BloomLevel[];
+  difficulties: DifficultyLevel[];
+  questionTypes: QuestionType[];
+  statuses: QuestionStatus[];
+}
+
+export interface FacetCounts {
+  subjects: Record<QuestionSubject, number>;
+  gradeLevels: Record<GradeLevel, number>;
+  bloomLevels: Record<BloomLevel, number>;
+  difficulties: Record<DifficultyLevel, number>;
+  questionTypes: Record<QuestionType, number>;
+  statuses: Record<QuestionStatus, number>;
+}
+
+export interface EngineTelemetry {
+  totalRecords: number;
+  matchedRecords: number;
+  selectedCount: number;
+  indexBuildTimeMs: number;
+  lastQueryTimeMs: number;
+  estimatedMemoryMb: number;
+}
+
+export type ViewMode = 'virtual' | 'paginated';
+export type RowDensity = 'compact' | 'comfortable';
+
+export interface ToastMessage {
+  id: string;
+  message: string;
+  tone: 'success' | 'info' | 'warning';
+  canUndo?: boolean;
+}

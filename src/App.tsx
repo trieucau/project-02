@@ -1,78 +1,219 @@
-import { useState } from 'react';
-import { AddQuestionDialog } from './components/AddQuestionDialog';
+import { useCallback, useEffect, useState } from 'react';
+import { BulkActionBar } from './components/BulkActionBar';
+import { EnterpriseQuestionGrid } from './components/EnterpriseQuestionGrid';
+import { FilterPanel } from './components/FilterPanel';
+import { GridToolbar } from './components/GridToolbar';
 import { Pagination } from './components/Pagination';
-import { QuestionTable } from './components/QuestionTable';
-import { QuestionToolbar } from './components/QuestionToolbar';
-import { MOCK_QUESTIONS } from './data/mockQuestions';
-import { useQuestionGrid } from './hooks/useQuestionGrid';
+import { PerformanceHud } from './components/PerformanceHud';
+import { QuestionDetailDrawer } from './components/QuestionDetailDrawer';
+import { QuestionFormDialog } from './components/QuestionFormDialog';
+import { ToastBanner } from './components/ToastBanner';
+import {
+  DEFAULT_DATASET_SIZE,
+  DEFAULT_VISIBLE_COLUMNS,
+  type OptionalColumnKey,
+} from './constants/question';
+import { useQuestionEngine } from './hooks/useQuestionEngine';
+import type { Question, RowDensity, ViewMode } from './types/question';
+import { loadFromIndexedDB, saveToIndexedDB } from './utils/draftStorage';
 
-export function App() {
+interface AppProps {
+  initialDatasetSize?: number;
+}
+
+interface UiPreferences {
+  viewMode: ViewMode;
+  density: RowDensity;
+  visibleColumns: Record<OptionalColumnKey, boolean>;
+}
+
+const UI_PREF_KEY = 'grid-ui-preferences';
+
+export function App({ initialDatasetSize = DEFAULT_DATASET_SIZE }: AppProps) {
+  const engine = useQuestionEngine(initialDatasetSize);
+  const [density, setDensity] = useState<RowDensity>('compact');
+  const [visibleColumns, setVisibleColumns] = useState<
+    Record<OptionalColumnKey, boolean>
+  >(DEFAULT_VISIBLE_COLUMNS);
   const [isAddDialogOpen, setIsAddDialogOpen] = useState(false);
+  const [selectedQuestion, setSelectedQuestion] = useState<Question | null>(
+    null,
+  );
 
-  const {
-    totalAllItems,
-    searchKeyword,
-    selectedSubject,
-    paginatedQuestions,
-    currentPage,
-    totalPages,
-    totalItems,
-    pageSize,
-    setSearchKeyword,
-    clearSearch,
-    setSelectedSubject,
-    goToPreviousPage,
-    goToNextPage,
-    addQuestion,
-  } = useQuestionGrid(MOCK_QUESTIONS);
+  useEffect(() => {
+    void loadFromIndexedDB<UiPreferences>(UI_PREF_KEY).then((prefs) => {
+      if (!prefs) {
+        return;
+      }
+      if (prefs.viewMode === 'virtual' || prefs.viewMode === 'paginated') {
+        engine.setViewMode(prefs.viewMode);
+      }
+      if (prefs.density === 'compact' || prefs.density === 'comfortable') {
+        setDensity(prefs.density);
+      }
+      if (prefs.visibleColumns) {
+        setVisibleColumns((prev) => ({ ...prev, ...prefs.visibleColumns }));
+      }
+    });
+    // Chỉ nạp preference 1 lần khi mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const isFiltered =
-    searchKeyword.trim().length > 0 || selectedSubject !== 'ALL';
+  const persistPrefs = useCallback(
+    (
+      nextViewMode: ViewMode,
+      nextDensity: RowDensity,
+      nextCols: Record<OptionalColumnKey, boolean>,
+    ) => {
+      void saveToIndexedDB<UiPreferences>(UI_PREF_KEY, {
+        viewMode: nextViewMode,
+        density: nextDensity,
+        visibleColumns: nextCols,
+      });
+    },
+    [],
+  );
 
-  const emptyMessage = isFiltered
-    ? 'Không tìm thấy câu hỏi phù hợp với điều kiện tìm kiếm hoặc lọc.'
-    : 'Không có dữ liệu câu hỏi.';
+  const handleChangeViewMode = useCallback(
+    (mode: ViewMode) => {
+      engine.setViewMode(mode);
+      persistPrefs(mode, density, visibleColumns);
+    },
+    [engine, density, visibleColumns, persistPrefs],
+  );
+
+  const handleChangeDensity = useCallback(
+    (nextDensity: RowDensity) => {
+      setDensity(nextDensity);
+      persistPrefs(engine.viewMode, nextDensity, visibleColumns);
+    },
+    [engine.viewMode, visibleColumns, persistPrefs],
+  );
+
+  const handleToggleColumn = useCallback(
+    (col: OptionalColumnKey) => {
+      setVisibleColumns((prev) => {
+        const next = { ...prev, [col]: !prev[col] };
+        persistPrefs(engine.viewMode, density, next);
+        return next;
+      });
+    },
+    [engine.viewMode, density, persistPrefs],
+  );
+
+  const hasActiveFilter =
+    engine.filters.keyword.trim().length > 0 ||
+    engine.filters.subjects.length > 0 ||
+    engine.filters.gradeLevels.length > 0 ||
+    engine.filters.bloomLevels.length > 0 ||
+    engine.filters.difficulties.length > 0 ||
+    engine.filters.questionTypes.length > 0 ||
+    engine.filters.statuses.length > 0;
+
+  const emptyMessage = hasActiveFilter
+    ? 'Không tìm thấy câu hỏi phù hợp với bộ lọc đa thuộc tính hiện tại.'
+    : 'Ngân hàng câu hỏi hiện đang trống.';
 
   return (
     <div className="app-shell">
       <header className="page-header">
         <div>
-          <h1 className="page-title">Quản lý câu hỏi</h1>
+          <div className="brand-eyebrow">Question Bank Management Module</div>
+          <h1 className="page-title">Ngân hàng câu hỏi</h1>
           <p className="page-subtitle">
-            Danh sách câu hỏi hệ thống quản trị (Tổng số: {totalAllItems} câu hỏi)
+            Kiến trúc Web Worker + Bitset + Virtual Grid xử lý quy mô 1.000.000
+            bản ghi không giật lag
           </p>
         </div>
       </header>
 
+      <PerformanceHud
+        datasetSize={engine.datasetSize}
+        telemetry={engine.telemetry}
+        isBuilding={engine.isBuilding}
+        buildProgress={engine.buildProgress}
+        isQuerying={engine.isQuerying}
+        onChangeScale={engine.setDatasetSize}
+      />
+
       <main className="card">
-        <QuestionToolbar
-          searchKeyword={searchKeyword}
-          selectedSubject={selectedSubject}
-          onSearchChange={setSearchKeyword}
-          onClearSearch={clearSearch}
-          onSubjectChange={setSelectedSubject}
+        <FilterPanel
+          filters={engine.filters}
+          facetCounts={engine.facetCounts}
+          onChangeFilters={engine.updateFilters}
+          onResetAll={engine.resetAllFilters}
+        />
+
+        <GridToolbar
+          viewMode={engine.viewMode}
+          density={density}
+          visibleColumns={visibleColumns}
+          onChangeViewMode={handleChangeViewMode}
+          onChangeDensity={handleChangeDensity}
+          onToggleColumn={handleToggleColumn}
           onOpenAddDialog={() => setIsAddDialogOpen(true)}
         />
 
-        <QuestionTable
-          data={paginatedQuestions}
-          emptyMessage={emptyMessage}
+        <BulkActionBar
+          selectedCount={engine.telemetry.selectedCount}
+          matchedRecords={engine.telemetry.matchedRecords}
+          onSelectAllMatched={engine.selectAllMatched}
+          onClearSelection={engine.clearSelection}
+          onBulkUpdateStatus={engine.bulkUpdateStatus}
+          onBulkUpdateDifficulty={engine.bulkUpdateDifficulty}
+          onBulkDelete={engine.bulkDeleteSelected}
         />
 
-        <Pagination
-          currentPage={currentPage}
-          totalPages={totalPages}
-          totalItems={totalItems}
-          pageSize={pageSize}
-          onPreviousPage={goToPreviousPage}
-          onNextPage={goToNextPage}
+        <EnterpriseQuestionGrid
+          viewMode={engine.viewMode}
+          density={density}
+          visibleColumns={visibleColumns}
+          matchedIndices={engine.matchedIndices}
+          rowsByIndex={engine.rowsByIndex}
+          paginatedRows={engine.paginatedRows}
+          activeWindowIndices={engine.activeWindowIndices}
+          selectedMap={engine.selectedMap}
+          sortField={engine.sortField}
+          sortDirection={engine.sortDirection}
+          emptyMessage={emptyMessage}
+          onVirtualRangeChange={engine.setVirtualRange}
+          onToggleSort={engine.toggleSort}
+          onToggleSelectRow={engine.toggleRowSelection}
+          onSelectVisibleRows={engine.selectVisibleWindow}
+          onOpenDetail={setSelectedQuestion}
         />
+
+        {engine.viewMode === 'paginated' && (
+          <Pagination
+            currentPage={engine.currentPage}
+            totalPages={engine.totalPages}
+            totalItems={engine.telemetry.matchedRecords}
+            pageSize={engine.pageSize}
+            onPageSizeChange={engine.setPageSize}
+            onPreviousPage={engine.goToPreviousPage}
+            onNextPage={engine.goToNextPage}
+          />
+        )}
       </main>
 
-      <AddQuestionDialog
+      <QuestionFormDialog
         isOpen={isAddDialogOpen}
         onClose={() => setIsAddDialogOpen(false)}
-        onSubmit={addQuestion}
+        onSubmit={engine.addQuestion}
+      />
+
+      <QuestionDetailDrawer
+        question={selectedQuestion}
+        onClose={() => setSelectedQuestion(null)}
+        onUpdate={engine.updateQuestion}
+        onCloneVersion={engine.cloneQuestionVersion}
+        onDelete={engine.deleteQuestion}
+      />
+
+      <ToastBanner
+        toast={engine.toast}
+        onUndo={engine.undoLastDelete}
+        onDismiss={engine.dismissToast}
       />
     </div>
   );

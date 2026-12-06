@@ -1,8 +1,6 @@
-import type { Question } from '../types/question';
+const EPOCH_BASE_MS = Date.UTC(2020, 0, 1);
+const MS_PER_DAY = 86_400_000;
 
-/**
- * Định dạng chuỗi ngày YYYY-MM-DD sang DD/MM/YYYY để hiển thị nhất quán trên bảng.
- */
 export function formatDate(isoDate: string): string {
   const parts = isoDate.split('-');
   if (parts.length !== 3) {
@@ -15,9 +13,6 @@ export function formatDate(isoDate: string): string {
   return `${day.padStart(2, '0')}/${month.padStart(2, '0')}/${year}`;
 }
 
-/**
- * Trả về ngày hiện tại theo múi giờ local dưới dạng YYYY-MM-DD.
- */
 export function getTodayIsoDate(): string {
   const now = new Date();
   const year = now.getFullYear();
@@ -26,20 +21,47 @@ export function getTodayIsoDate(): string {
   return `${year}-${month}-${day}`;
 }
 
-/**
- * Sinh mã câu hỏi tiếp theo không trùng lặp dựa trên giá trị số lớn nhất hiện có.
- */
-export function generateNextQuestionId(questions: readonly Question[]): string {
-  let maxNumber = 0;
-  for (const question of questions) {
-    const match = /^Q(\d+)$/i.exec(question.id.trim());
-    if (match) {
-      const parsed = Number.parseInt(match[1], 10);
-      if (!Number.isNaN(parsed) && parsed > maxNumber) {
-        maxNumber = parsed;
-      }
-    }
+export function isoDateToEpochDays(isoDate: string): number {
+  const [y, m, d] = isoDate.split('-').map((v) => Number.parseInt(v, 10));
+  if (!y || !m || !d) {
+    return 0;
   }
-  const nextNumber = maxNumber + 1;
-  return `Q${String(nextNumber).padStart(3, '0')}`;
+  return Math.max(
+    0,
+    Math.floor((Date.UTC(y, m - 1, d) - EPOCH_BASE_MS) / MS_PER_DAY),
+  );
+}
+
+export function epochDaysToIsoDate(days: number): string {
+  const dt = new Date(EPOCH_BASE_MS + days * MS_PER_DAY);
+  const year = dt.getUTCFullYear();
+  const month = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(dt.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function formatNumber(value: number): string {
+  return value.toLocaleString('vi-VN');
+}
+
+export function formatDuration(seconds: number): string {
+  if (seconds < 60) {
+    return `${seconds}s`;
+  }
+  const mins = Math.floor(seconds / 60);
+  const rem = seconds % 60;
+  return rem === 0 ? `${mins} phút` : `${mins}p ${rem}s`;
+}
+
+/**
+ * Chuẩn hóa chuỗi tiếng Việt (lowercase + bỏ dấu) để tìm kiếm nhanh không phân biệt dấu.
+ */
+export function normalizeVietnamese(input: string): string {
+  return input
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd')
+    .replace(/Đ/g, 'D')
+    .toLowerCase()
+    .trim();
 }

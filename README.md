@@ -1,0 +1,100 @@
+# Quản lý Ngân hàng Câu hỏi — Enterprise Data Management Grid (1.000.000+ bản ghi)
+
+Ứng dụng **Frontend Question Bank Management Module** được xây dựng theo định hướng kỹ thuật từ `PRE_ONBOARDING_STUDY_GUIDE.md`, kết hợp các công nghệ bảng & khảo thí chuẩn doanh nghiệp với kiến trúc **Off-Main-Thread (Web Worker + Columnar TypedArrays + Bitset + Viewport Virtualization)** giúp thao tác mượt mà trên **1.000.000 bản ghi** mà không bị đơ hay lag giao diện.
+
+---
+
+## 1. Công nghệ sử dụng
+
+* **React 18 + TypeScript (`strict: true`) + Vite:** Tận dụng `useTransition`, `useMemo`, `useCallback` và custom hook `useQuestionEngine`.
+* **TanStack Table v8 (`@tanstack/react-table`):** Quản lý cấu trúc cột, hiển thị/ẩn cột, sắp xếp, chọn dòng và Custom Cell Rendering theo tư duy controlled state tương đồng Kendo React Grid.
+* **TanStack Virtual (`@tanstack/react-virtual`):** Viewport virtualization cho chế độ **Cuộn ảo 1.000.000 dòng** (DOM chỉ render ~20–35 dòng trong khung nhìn, `contain: strict`), hỗ trợ chuyển đổi linh hoạt sang chế độ **Phân trang** (`10 / 25 / 50 / 100` dòng/trang).
+* **Web Worker + Columnar TypedArrays + Bitset Engine (`Uint32Array`, `Int32Array`):**
+  * Chạy tách biệt khỏi Main Thread (`src/engine/questionEngine.worker.ts`), truyền mảng chỉ mục khớp bằng **Zero-Copy Transferable `ArrayBuffer`**.
+  * Lọc kết hợp đa thuộc tính bằng phép toán bit `AND` trên Bitset (`~125 KB` mỗi thuộc tính cho 1 triệu bản ghi).
+  * Chỉ hydrate dữ liệu chi tiết cho đúng dải dòng đang hiển thị trên màn hình.
+* **KaTeX + DOMPurify:** Hiển thị công thức Toán/Lý/Hóa chuẩn xác và làm sạch HTML chống XSS.
+* **IndexedDB (`src/utils/draftStorage.ts`):** Lưu bất đồng bộ bản nháp form Thêm mới và tùy chọn hiển thị bảng (mật độ dòng, cột ẩn/hiện, chế độ xem).
+* **Vitest + React Testing Library + `@testing-library/user-event`:** Kiểm thử tự động unit, integration và benchmark hiệu năng 1.000.000 bản ghi.
+
+---
+
+## 2. Thuộc tính & Chức năng nghiệp vụ
+
+### Bộ thuộc tính câu hỏi chuẩn Item Bank
+1. **Định danh & Phiên bản:** `ID` (`Q0000001`), `Mã câu hỏi` (`TOAN-12-0000001`), `Phiên bản` (`v1`, `v2`...).
+2. **Nội dung & Tương tác:** `Loại câu hỏi` (1 đáp án, Nhiều đáp án, Đúng/Sai, Điền khuyết, Tự luận), `Nội dung` (hỗ trợ LaTeX `$...$`), `Phương án A/B/C/D`, `Lời giải chi tiết`.
+3. **Phân loại sư phạm:** `Môn học`, `Khối lớp`, `Chuyên đề/Chương`, `Thang nhận thức Bloom` (*Nhận biết, Thông hiểu, Vận dụng, Vận dụng cao*), `Độ khó` (*Dễ, Trung bình, Khó, Rất khó*), `Tags`.
+4. **Chỉ số tâm trắc học & Vận hành:** `Số lượt sử dụng`, `Tỷ lệ làm đúng (p-value)`, `Độ phân biệt`, `Thời gian làm bài dự kiến`.
+5. **Vòng đời kiểm duyệt & Audit:** `Trạng thái` (*Đang sử dụng, Chờ duyệt, Bản nháp, Thử nghiệm, Lưu trữ*), `Người biên soạn`, `Người duyệt`, `Ngày tạo`, `Cập nhật gần nhất`.
+
+### Chức năng chính
+* **Chuyển quy mô dữ liệu tức thì:** `1K` / `100K` / `1.000.000` bản ghi kèm **Live Performance HUD** đo thời gian dựng Bitset, thời gian truy vấn Worker (`ms`) và RAM Engine.
+* **Tìm kiếm & Lọc đa thuộc tính:** Tìm kiếm bỏ dấu tiếng Việt (hỗ trợ phím tắt `Ctrl+K`), lọc đồng thời theo 6 nhóm thuộc tính kèm **Facet Counts** và **Active Filter Chips**.
+* **Sắp xếp & Tùy biến bảng:** Sắp xếp theo `ID`, `Bloom`, `Độ khó`, `Tỷ lệ đúng`, `Lượt dùng`, `Ngày tạo`; ẩn/hiện cột; chuyển mật độ `Gọn` / `Thoáng`.
+* **CRUD đầy đủ + Kiểm soát phiên bản:**
+  * **Thêm mới** qua Popup Dialog chuẩn a11y (`Esc`, auto-focus, validation chi tiết, xem trước KaTeX, tự lưu nháp IndexedDB).
+  * **Xem & Chỉnh sửa** qua Slide-over Detail Drawer, kèm **Nhân bản phiên bản mới (`v2`)** và cảnh báo khi sửa câu hỏi đang sử dụng trong đề thi.
+  * **Xóa & Hoàn tác (Undo Toast).**
+* **Thao tác hàng loạt (Bulk Operations):** Chọn từng dòng, chọn dòng hiển thị hoặc **Chọn tất cả kết quả đang lọc**; Đổi trạng thái hàng loạt, Đổi độ khó hàng loạt, Xóa hàng loạt kèm Hoàn tác.
+
+---
+
+## 3. Cấu trúc thư mục
+
+```text
+src/
+├── components/
+│   ├── Badges.tsx                  # Status, Bloom, Difficulty, Type badges
+│   ├── BulkActionBar.tsx           # Thanh thao tác hàng loạt
+│   ├── EnterpriseQuestionGrid.tsx  # TanStack Table + TanStack Virtual
+│   ├── FilterPanel.tsx             # Tìm kiếm Ctrl+K, 6 bộ lọc & Filter Chips
+│   ├── GridToolbar.tsx             # Chuyển Virtual/Phân trang, mật độ, cột, Thêm mới
+│   ├── MathContent.tsx             # Render KaTeX + sanitize DOMPurify
+│   ├── Pagination.tsx              # Phân trang 10/25/50/100 dòng
+│   ├── PerformanceHud.tsx          # HUD đo ms Worker, RAM & nút đổi quy mô 1K/100K/1M
+│   ├── QuestionDetailDrawer.tsx    # Drawer xem chi tiết, sửa, nhân bản v2, xóa
+│   ├── QuestionFormDialog.tsx      # Popup thêm mới + lưu nháp IndexedDB
+│   ├── QuestionFormFields.tsx      # Form dùng chung cho Thêm & Sửa
+│   └── ToastBanner.tsx             # Thông báo + nút Hoàn tác
+├── constants/question.ts           # Danh mục môn, khối, Bloom, độ khó, trạng thái
+├── data/questionTemplates.ts       # Kho mẫu câu hỏi đa môn có công thức LaTeX
+├── engine/
+│   ├── QuestionEngine.ts           # Columnar TypedArrays + Bitsets + CRUD/Bulk engine
+│   ├── questionEngine.worker.ts    # Web Worker xử lý Off-Main-Thread
+│   └── workerProtocol.ts           # Typed messages & Transferable ArrayBuffer
+├── hooks/useQuestionEngine.ts      # Hook điều phối Worker / fallback & state UI
+├── tests/
+│   ├── setup.ts
+│   ├── validation.test.ts
+│   ├── QuestionEngine.1M.test.ts   # Benchmark & kiểm thử 1.000.000 bản ghi
+│   └── App.enterprise.test.tsx     # Integration tests UI
+├── types/question.ts
+└── utils/
+    ├── draftStorage.ts             # IndexedDB async helper
+    ├── format.ts                   # Định dạng ngày/số, chuẩn hóa tiếng Việt
+    ├── mathRenderer.ts             # KaTeX + DOMPurify helper
+    └── validation.ts               # Quy tắc kiểm tra hợp lệ form
+```
+
+---
+
+## 4. Hướng dẫn cài đặt và chạy
+
+```bash
+# 1. Cài đặt dependencies
+npm install
+
+# 2. Chạy ứng dụng ở chế độ phát triển
+npm run dev
+
+# 3. Kiểm tra TypeScript (strict mode) & ESLint
+npx tsc --noEmit
+npm run lint
+
+# 4. Chạy bộ kiểm thử tự động (gồm benchmark 1.000.000 bản ghi)
+npm test
+
+# 5. Build bản production
+npm run build
+```
