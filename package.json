@@ -13,6 +13,9 @@
   },
   "dependencies": {
     "@ckeditor/ckeditor5-react": "^12.0.0",
+    "@emotion/react": "^11.14.0",
+    "@emotion/styled": "^11.14.1",
+    "@mui/material": "^6.5.0",
     "@tanstack/react-table": "^8.20.5",
     "@tanstack/react-virtual": "^3.14.32",
     "ckeditor5": "^49.2.0",
@@ -21,7 +24,8 @@
     "lucide-react": "^1.88.0",
     "mathlive": "^0.111.4",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1"
+    "react-dom": "^18.3.1",
+    "sonner": "^2.0.8"
   },
   "devDependencies": {
     "@eslint/js": "^9.15.0",
